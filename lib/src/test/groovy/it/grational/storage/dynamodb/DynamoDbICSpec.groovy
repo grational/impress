@@ -11,8 +11,6 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClientBuilder
 import software.amazon.awssdk.services.dynamodb.model.*
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 // local
-import it.grational.storage.Storable
-import it.grational.storage.DbMapper
 import it.grational.storage.dynamodb.DynamoFilter
 import static it.grational.storage.dynamodb.DynamoFilter.*
 // }}}
@@ -3211,7 +3209,7 @@ class DynamoDbICSpec extends Specification {
 	} // }}}
 
 	static class TestItem // {{{
-		implements Storable<AttributeValue,String> {
+		implements DynamoStorable {
 		String id
 		String sortKey
 		String email
@@ -3226,8 +3224,8 @@ class DynamoDbICSpec extends Specification {
 		Integer version = 0
 
 		@Override
-		DbMapper<AttributeValue,String> impress (
-			DbMapper<AttributeValue,String> mapper,
+		DynamoDbMapper impress (
+			DynamoDbMapper mapper,
 			boolean versioned = true
 		) {
 			mapper.with (
@@ -3296,7 +3294,7 @@ class DynamoDbICSpec extends Specification {
 	)
 	@EqualsAndHashCode
 	static class ContractItem // {{{
-		implements Storable<AttributeValue,String> {
+		implements DynamoStorable {
 		String contract
 		String sheet
 		String offer
@@ -3305,8 +3303,8 @@ class DynamoDbICSpec extends Specification {
 		Integer version = 0
 
 		@Override
-		DbMapper<AttributeValue,String> impress (
-			DbMapper<AttributeValue,String> mapper,
+		DynamoDbMapper impress (
+			DynamoDbMapper mapper,
 			boolean versioned = true
 		) {
 			mapper.with (

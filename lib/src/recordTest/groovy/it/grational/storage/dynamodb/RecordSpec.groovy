@@ -7,6 +7,20 @@ import software.amazon.awssdk.services.dynamodb.model.GetItemResponse
 import spock.lang.Specification
 
 class RecordSpec extends Specification {
+	def 'getItem rebuilds a record with another record, a list and a set'() {
+		given:
+			def lead = new JavaRecord('1', 'Alice', 2L)
+			def member = new JavaRecord('2', 'Bob', 3L)
+			def team = new JavaRecord.Team(lead, [member, lead, member], [lead, member] as Set)
+			def item = team.impress(new DynamoMapper(), true).storer()
+			def client = Stub(DynamoDbClient) {
+				getItem(_ as GetItemRequest) >> GetItemResponse.builder().item(item).build()
+			}
+
+		expect:
+			new DynamoDb(client).getItem('teams', KeyFilter.of('id', '1'), JavaRecord.Team).get() == team
+	}
+
 	def 'getItem converts a Java record primitive when the number is #state'() {
 		given:
 			def item = [id: AttributeValue.fromS('1'), name: AttributeValue.fromS('Ada')]

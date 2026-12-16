@@ -96,15 +96,9 @@ class DynamoMapper implements DynamoDbMapper {
 	DynamoDbMapper with (
 		String k,
 		boolean versioned,
-		Storable<AttributeValue,Object>... ls
+		Storable... ls
 	) {
-		with (
-			k,
-			versioned,
-			ls?.findResults { Storable<AttributeValue,Object> st ->
-				impress(st, versioned)
-			}?.toArray(new DbMapper[0])
-		)
+		return withItems(k, versioned, ls?.toList())
 	}
 
 	@Override
@@ -120,12 +114,12 @@ class DynamoMapper implements DynamoDbMapper {
 	DynamoDbMapper withItems (
 		String k,
 		boolean versioned,
-		Iterable<? extends Storable<AttributeValue, Object>> ast
+		Iterable<? extends Storable> ast
 	) {
 		if (ast == null) return this
 		List<DbMapper<AttributeValue, Object>> mappers = ast.collect {
-			Storable<AttributeValue, Object> it ->
-				impress(it, versioned)
+			Storable it ->
+				it?.impress(new DynamoMapper(), versioned)
 		}
 		return commonWithCollection(k, versioned, mappers)
 	}
@@ -133,7 +127,7 @@ class DynamoMapper implements DynamoDbMapper {
 	@Override
 	DynamoDbMapper withItem (
 		String k,
-		Storable<AttributeValue, Object> item
+		Storable item
 	) {
 		return withItem(k, item, true)
 	}
@@ -141,11 +135,11 @@ class DynamoMapper implements DynamoDbMapper {
 	@Override
 	DynamoDbMapper withItem (
 		String k,
-		Storable<AttributeValue, Object> item,
+		Storable item,
 		boolean versioned
 	) {
 		if (item == null) return this
-		return with(k, impress(item, versioned), versioned)
+		return with(k, item.impress(new DynamoMapper(), versioned), versioned)
 	}
 
 	@Override
@@ -176,20 +170,9 @@ class DynamoMapper implements DynamoDbMapper {
 		return this
 	}
 
-	private DbMapper<AttributeValue, Object> impress (
-		Storable<AttributeValue, Object> item,
-		boolean versioned
-	) {
-		if (item == null)
-			return null
-
-		if (item instanceof DynamoStorable)
-			return (item as DynamoStorable).impress (
-				new DynamoMapper(),
-				versioned
-			)
-
-		return item.impress(new DynamoMapper(), versioned)
+	@Override
+	DynamoDbMapper withVersion(String key, Number value, boolean versioned) {
+		return with(key, value, versioned ? VERSION : STANDARD)
 	}
 
 	@Override
@@ -246,13 +229,8 @@ class DynamoMapper implements DynamoDbMapper {
 	} // }}}
 
 	private AttributeValue increment(AttributeValue av) { // {{{
-		fromN (
-			( currentVersion(av) + 1 ).toString()
-		)
-	} // }}}
-
-	private int currentVersion(AttributeValue av) { // {{{
-		av.n().toInteger() ?: 0
+		BigInteger current = new BigDecimal(av.n()).toBigIntegerExact()
+		return fromN(current.add(BigInteger.ONE).toString())
 	} // }}}
 
 	DynamoDbMapper with ( // {{{
@@ -300,16 +278,13 @@ class DynamoMapper implements DynamoDbMapper {
 
 	DynamoDbMapper with ( // {{{
 		String k,
-		Storable<AttributeValue,Object> st,
+		Storable st,
 		DbMapper<AttributeValue,Object> dm = new DynamoMapper(),
 		boolean versioned = true
 	) {
 		if (st == null) return this
 
-		dm = (st instanceof DynamoStorable)
-			? (st as DynamoStorable).impress(dm as DynamoDbMapper, versioned)
-			: st.impress(dm, versioned)
-		with(k, dm, versioned)
+		return with(k, st.impress(dm, versioned), versioned)
 	} // }}}
 
 	DynamoDbMapper withNull(String k) { // {{{

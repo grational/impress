@@ -65,11 +65,51 @@ def item = new DynamoMap(
 dynamo.putItem('users', item)
 ```
 
+## Portable domain objects
+
+A model can work with different mappers without importing database classes.
+Here the root and its children all use the same contract.
+
+```groovy
+import groovy.transform.CompileStatic
+import it.grational.storage.DbMapper
+import it.grational.storage.Storable
+
+@CompileStatic
+class Folder implements Storable {
+	String id
+	long revision
+	Folder owner
+	List<Folder> children
+
+	@Override
+	public <S, B> DbMapper<S, B> impress(DbMapper<S, B> mapper, boolean versioned) {
+		mapper.with('id', id)
+			.withVersion('revision', revision, versioned)
+			.withItem('owner', owner, versioned)
+			.withItems('children', versioned, children)
+	}
+}
+```
+
+The following uses a table with a string partition key named `id`.
+
+```groovy
+def child = new Folder(id: 'child', revision: 7)
+def root = new Folder(id: 'root', owner: child, children: [child])
+dynamo.putItem('folders', root)
+
+def loaded = dynamo.getItem('folders', KeyFilter.of('id', 'root'), Folder)
+	.consistent().get()
+assert loaded.revision == 1
+assert loaded.children.first() instanceof Folder
+assert loaded.children.first().revision == 7
+```
+
 ## Domain Objects With Dynable
 
-`Dynable` is a Groovy base class for versioned domain objects. It implements the
-generic `Storable<AttributeValue, Object>` contract and automatically includes
-the `v` version field when versioning is enabled.
+`Dynable` is a DynamoDB-specific base class. It adds the `v` version field
+and keeps the existing `inpress(DynamoMapper)` hook.
 
 ```groovy
 import it.grational.storage.DbMapper

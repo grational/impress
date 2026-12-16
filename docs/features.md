@@ -309,13 +309,23 @@ has a table name available.
 
 ## Optimistic Locking
 
-`Dynable` uses the `v` field as a version field when versioning is enabled.
+Use `withVersion("revision", revision, versioned)` in a portable
+`Storable` to mark the current revision. `Dynable` uses the field `v`.
+For a versioned write DynamoDB checks the previous revision and increments
+the root revision once. The original object keeps its old value. Read the
+saved item before updating it again.
 
-```groovy
-dynamo.putItem('users', user, true)
-```
+Nested versions are data inside the root item. They do not create extra
+conditions or increments. Use `withItem(key, item, versioned)` and
+`withItems(key, versioned, items)` to propagate the same flag at every
+level. The object collection helpers preserve iteration order, skip null
+elements and omit an empty collection. An explicit empty list in a
+`DynamoMap` is stored as an empty list.
 
-On subsequent saves, the version condition prevents overwriting a newer item.
+When `versioned` is false, `withVersion` writes the supplied number as an
+ordinary field. A prebuilt mapper is different. Calling `storer(false)`
+omits the version it has already marked. See also
+[transaction conditions](#conditions-and-versions).
 
 ## Pagination
 

@@ -1,6 +1,9 @@
 package it.grational.storage.dynamodb
 
 // imports {{{
+import java.lang.reflect.Modifier
+import java.lang.reflect.ParameterizedType
+import java.lang.reflect.Type
 import groovy.util.logging.Slf4j
 import groovy.transform.CompileStatic
 import groovy.transform.TypeChecked
@@ -37,7 +40,7 @@ class DynamoDb {
 
 	void putItem (
 		String table,
-		Storable<AttributeValue,Object> storable,
+		Storable storable,
 		boolean versioned = true
 	) { // {{{
 		putItems (
@@ -49,11 +52,11 @@ class DynamoDb {
 
 	void putItems (
 		String table,
-		List<? extends Storable<AttributeValue,Object>> storables,
+		List<? extends Storable> storables,
 		boolean versioned = true
 	) { // {{{
 		List<DynamoMapper> mappers = storables
-		.collect { Storable<AttributeValue,Object> storable ->
+		.collect { Storable storable ->
 			storable.impress (
 				new DynamoMapper(),
 				versioned
@@ -126,7 +129,7 @@ class DynamoDb {
 	 */
 	UpdateItemResponse updateItem (
 		String table,
-		Storable<AttributeValue, Object> item,
+		Storable item,
 		boolean versioned = true
 	) { // {{{
 		DynamoMapper mapper = item.impress (
@@ -229,7 +232,7 @@ class DynamoDb {
 	 *
 	 * @return GetItemBuilder for building and executing getItem operations
 	 */
-	<T extends Storable<AttributeValue, Object>> GetItemBuilder<T> getItem (
+	<T extends Storable> GetItemBuilder<T> getItem (
 		String table,
 		KeyFilter key,
 		Class<T> type = DynamoMap.class
@@ -242,7 +245,7 @@ class DynamoDb {
 		)
 	}
 
-	<T extends Storable<AttributeValue,Object>> T getItem (
+	<T extends Storable> T getItem (
 		String table,
 		KeyFilter key,
 		List<String> fields,
@@ -278,14 +281,12 @@ class DynamoDb {
 	} // }}}
 
 	private <T> T instantiate(Class<T> type, Map<String, Object> data) {
-		T instance
-		try {
-			// Try Groovy-style Map constructor first
-			instance = type.newInstance(data)
-		} catch (Exception ignored) {
-			// Fallback to No-arg constructor + Properties/Setters or Record
-			instance = instantiateFallback(type, data)
+		// A declared map constructor owns reconstruction. Groovy's implicit
+		// property assignment would leave typed list elements as raw maps.
+		boolean acceptsMap = type == DynamoMap || type.declaredConstructors.any {
+			it.parameterCount == 1 && it.parameterTypes[0].isInstance(data)
 		}
+		T instance = acceptsMap ? type.newInstance(data) : instantiateFallback(type, data)
 
 		if (instance instanceof Dynable)
 			(instance as Dynable).loadVersion(data)
@@ -301,7 +302,7 @@ class DynamoDb {
 				components.collect { it.type } as Class[]
 			)
 			def args = components.collect {
-				convertValue(data[it.name], it.type)
+				convertValue(data[it.name], it.type, it.genericType)
 			}
 			return (T) constructor.newInstance(args.toArray())
 		}
@@ -318,7 +319,7 @@ class DynamoDb {
 			if ( descriptor ) {
 				descriptor.writeMethod.invoke (
 					instance,
-					convertValue(value, descriptor.propertyType)
+					convertValue(value, descriptor.propertyType, descriptor.writeMethod.genericParameterTypes[0])
 				)
 			} else if ( instance.hasProperty(name) ) {
 				instance.setProperty(name, value)
@@ -330,10 +331,23 @@ class DynamoDb {
 	@TypeChecked(TypeCheckingMode.SKIP)
 	private Object convertValue (
 		Object value,
-		Class target
+		Class target,
+		Type declared
 	) {
 		if (value == null)
 			return target.isPrimitive() ? primitiveDefault(target) : null
+
+		if (value instanceof Map && concreteStorable(target))
+			return instantiate(target, value)
+
+		if (value instanceof List && declared instanceof ParameterizedType &&
+			Iterable.isAssignableFrom(target)) {
+			Type element = declared.actualTypeArguments[0]
+			if (element instanceof Class && concreteStorable(element)) {
+				def items = value.collect { it == null ? null : instantiate(element, it) }
+				return Set.isAssignableFrom(target) ? new LinkedHashSet(items) : items
+			}
+		}
 
 		Class wrapped = wrapPrimitive(target)
 		if (wrapped.isInstance(value))
@@ -352,6 +366,10 @@ class DynamoDb {
 			return Enum.valueOf(wrapped, value as String)
 
 		return value
+	}
+
+	private static boolean concreteStorable(Class type) {
+		return Storable.isAssignableFrom(type) && !Modifier.isAbstract(type.modifiers)
 	}
 
 	private Object convertNumber (
@@ -437,9 +455,9 @@ class DynamoDb {
 	 * @param type The class to deserialize the result into
 	 * @return The item if found, null otherwise
 	 */
-	<T extends Storable<AttributeValue,Object>> T refreshItem (
+	<T extends Storable> T refreshItem (
 		String table,
-		Storable<AttributeValue, Object> item,
+		Storable item,
 		List<String> fields = null,
 		Class<T> type = DynamoMap.class
 	) { // {{{
@@ -482,7 +500,7 @@ class DynamoDb {
 	 *
 	 * @return QueryBuilder for building and executing queries
 	 */
-	<T extends Storable<AttributeValue, Object>> QueryBuilder<T> query (
+	<T extends Storable> QueryBuilder<T> query (
 		String table,
 		KeyFilter key,
 		Class<T> type = DynamoMap.class
@@ -495,7 +513,7 @@ class DynamoDb {
 		)
 	}
 
-	<T extends Storable<AttributeValue, Object>> QueryBuilder<T> query (
+	<T extends Storable> QueryBuilder<T> query (
 		String table,
 		String index,
 		KeyFilter key,
@@ -515,7 +533,7 @@ class DynamoDb {
 	 *
 	 * @return ScanBuilder for building and executing scans
 	 */
-	<T extends Storable<AttributeValue, Object>> ScanBuilder<T> scan (
+	<T extends Storable> ScanBuilder<T> scan (
 		String table,
 		Class<T> type = DynamoMap.class
 	) {
@@ -525,7 +543,7 @@ class DynamoDb {
 	/**
 	 * Helper method to retrieve all results by automatically handling pagination
 	 */
-	<T extends Storable<AttributeValue,Object>> List<T> queryAll (
+	<T extends Storable> List<T> queryAll (
 		String table,
 		String index = null,
 		KeyFilter key,
@@ -555,7 +573,7 @@ class DynamoDb {
 		return results
 	} // }}}
 
-	<T extends Storable<AttributeValue,Object>> List<T> queryWithTake (
+	<T extends Storable> List<T> queryWithTake (
 		String table,
 		String index = null,
 		KeyFilter key,
@@ -590,7 +608,7 @@ class DynamoDb {
 		return results.take(size)
 	} // }}}
 
-	<T extends Storable<AttributeValue,Object>> PagedResult<T> query (
+	<T extends Storable> PagedResult<T> query (
 		String table,
 		String index,
 		KeyFilter key,
@@ -698,7 +716,7 @@ class DynamoDb {
 	 */
 	DeleteItemResponse deleteItem (
 		String table,
-		Storable<AttributeValue, Object> item
+		Storable item
 	) { // {{{
 		Map<String, AttributeValue> key = extractKey (
 			table,
@@ -1245,7 +1263,7 @@ class DynamoDb {
 	 */
 	Map<String, AttributeValue> extractKey (
 		String table,
-		Storable<AttributeValue, Object> storable,
+		Storable storable,
 		boolean versioned = false
 	) { // {{{
 		return extractKey (
@@ -1413,7 +1431,7 @@ class DynamoDb {
 		return scanBuilder.build()
 	}
 
-	<T extends Storable<AttributeValue,Object>> PagedResult<T> scan (
+	<T extends Storable> PagedResult<T> scan (
 		String table,
 		DynamoFilter filter,
 		List<String> projection,
@@ -1424,7 +1442,7 @@ class DynamoDb {
 		return scan(table, filter, projection, type, limit, last, null, null)
 	}
 
-	<T extends Storable<AttributeValue,Object>> PagedResult<T> scan (
+	<T extends Storable> PagedResult<T> scan (
 		String table,
 		DynamoFilter filter,
 		List<String> projection,
@@ -1455,7 +1473,7 @@ class DynamoDb {
 	/**
 	 * Helper method to retrieve all results by automatically handling pagination
 	 */
-	<T extends Storable<AttributeValue,Object>> List<T> scanAll (
+	<T extends Storable> List<T> scanAll (
 		String table,
 		DynamoFilter filter = null,
 		Class<T> type = DynamoMap.class,
@@ -1497,7 +1515,7 @@ class DynamoDb {
 		return result
 	} // }}}
 
-	<T extends Storable<AttributeValue,Object>> List<T> scanAllWithTake (
+	<T extends Storable> List<T> scanAllWithTake (
 		String table,
 		DynamoFilter filter = null,
 		Class<T> type = DynamoMap.class,

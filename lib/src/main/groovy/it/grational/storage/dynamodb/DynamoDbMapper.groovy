@@ -20,7 +20,7 @@ interface DynamoDbMapper extends DbMapper<AttributeValue, Object> {
 	@Override
 	DynamoDbMapper with(String k, Number... ln)
 	@Override
-	DynamoDbMapper with(String k, boolean v, Storable<AttributeValue, Object>... ast)
+	DynamoDbMapper with(String k, boolean v, Storable... ast)
 	@Override
 	DynamoDbMapper with(String k, boolean v, DbMapper<AttributeValue, Object>... adm)
 	default DynamoDbMapper with (
@@ -29,20 +29,26 @@ interface DynamoDbMapper extends DbMapper<AttributeValue, Object> {
 	) {
 		return with(k, mapper, true)
 	}
-	DynamoDbMapper withItem(String k, Storable<AttributeValue, Object> item)
-	DynamoDbMapper withItem(String k, Storable<AttributeValue, Object> item, boolean versioned)
+	@Override
+	DynamoDbMapper withVersion(String key, Number value, boolean versioned)
+	@Override
+	DynamoDbMapper withItem(String k, Storable item)
+	@Override
+	DynamoDbMapper withItem(String k, Storable item, boolean versioned)
 	DynamoDbMapper with(String k, String s, FieldType t)
 	DynamoDbMapper with(String k, Number n, FieldType t)
 	@Override
-	DynamoDbMapper withItems(String k, boolean v, Iterable<? extends Storable<AttributeValue, Object>> ast)
+	DynamoDbMapper withItems(String k, boolean v, Iterable<? extends Storable> ast)
+	@Override
 	default DynamoDbMapper withItems (
 		String k,
-		Iterable<? extends Storable<AttributeValue, Object>> items
+		Iterable<? extends Storable> items
 	) {
 		return withItems(k, true, items)
 	}
 	@Override
 	DynamoDbMapper withMappers(String k, boolean v, Collection<? extends DbMapper<AttributeValue, Object>> adm)
+	@Override
 	default DynamoDbMapper withMappers (
 		String k,
 		Collection<? extends DbMapper<AttributeValue, Object>> mappers

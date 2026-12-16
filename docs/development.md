@@ -32,6 +32,17 @@ Java examples intended for applications belong in `lib/src/test/java` or
 `DynamoStorable.java` interface lives beside its Groovy dependencies for
 joint compilation. This preserves a Java default method on every variant.
 
+## Testing a storage implementation
+
+`Storable` and `DbMapper` live in `lib/src/main/java` and depend only on Java.
+`PortableStorableSpec` maps the same objects into plain Java documents and
+DynamoDB values. `PortableStorableICSpec` checks typed reads, writes and stale
+versions against DynamoDB Local. Run both with the command below.
+
+```bash
+./gradlew :lib:test --tests '*PortableStorable*'
+```
+
 ## DynamoDB Local
 
 The first integration test in a test process starts DynamoDB Local in memory

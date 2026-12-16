@@ -7,7 +7,7 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 // }}}
 
 @CompileStatic
-class ScanBuilder<T extends Storable<AttributeValue, Object>> {
+class ScanBuilder<T extends Storable> {
 	// fields {{{
 	private final DynamoDb dynamoDb
 	private String table

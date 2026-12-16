@@ -7,7 +7,7 @@ import software.amazon.awssdk.services.dynamodb.model.*
 /** Conversion only: no network calls and no mutation of domain objects. */
 @CompileStatic
 class TransactionItems {
-	static TransactWriteItem put(String table, Storable<AttributeValue, Object> item, boolean versioned) {
+	static TransactWriteItem put(String table, Storable item, boolean versioned) {
 		DynamoMapper mapper = item.impress(new DynamoMapper(), versioned) as DynamoMapper
 		def put = Put.builder().tableName(table)
 		if (mapper.hasVersion()) {
@@ -21,7 +21,7 @@ class TransactionItems {
 		return TransactWriteItem.builder().put(put.item(mapper.storer(false)).build()).build()
 	}
 
-	static TransactWriteItem put(String table, Storable<AttributeValue, Object> item, DynamoFilter condition) {
+	static TransactWriteItem put(String table, Storable item, DynamoFilter condition) {
 		def put = Put.builder().tableName(table).item(item.impress(new DynamoMapper(), false).storer())
 			.conditionExpression(condition.expression).expressionAttributeNames(condition.expressionNames)
 		if (condition.expressionValues)

@@ -49,20 +49,15 @@ class DynamoMap implements DynamoStorable, Map<String, Object> {
 		return this
 	}
 
-	@Override
-	DynamoDbMapper impress (
-		DynamoDbMapper mapper = new DynamoMapper(),
-		boolean versioned = false
-	) {
-		impress(mapper as DbMapper<AttributeValue, Object>, versioned)
+	DynamoDbMapper impress(DbMapper<AttributeValue, Object> mapper) {
+		return impress((DynamoDbMapper) mapper, false)
 	}
 
 	@Override
 	DynamoDbMapper impress (
-		DbMapper<AttributeValue, Object> mapper,
+		DynamoDbMapper dm = new DynamoMapper(),
 		boolean versioned = false
 	) {
-		DynamoDbMapper dm = mapper as DynamoDbMapper
 		__data.each { String k, Object v ->
 			FieldType ftype = fieldType(k)
 			switch (v) {
@@ -76,81 +71,45 @@ class DynamoMap implements DynamoStorable, Map<String, Object> {
 				case Boolean:
 					dm.with(k, v as Boolean)
 					break
+				case Storable:
 				case Map:
-					Map<String,Object> mv = v as Map
-					dm.with (
-						k,
-						new DynamoMap(mv).impress (
-							new DynamoMapper(),
-							versioned
-						),
-						versioned
-					)
+					dm.withItem(k, asItem(v), versioned)
 					break
 				case DbMapper:
-					dm.with (
-						k,
-						(v as DbMapper<AttributeValue,Object>),
-						versioned
-					)
+					dm.with(k, (DbMapper<AttributeValue,Object>) v, versioned)
 					break
-				case Storable:
-					DbMapper<AttributeValue,Object> nested = (v instanceof DynamoStorable)
-						? (v as DynamoStorable).impress (
-							new DynamoMapper(),
-							versioned
-						)
-						: (v as Storable<AttributeValue,Object>).impress (
-							new DynamoMapper(),
-							versioned
-						)
-					dm.with (
-						k,
-						nested,
-						versioned
-					)
-					break
-				case List:
-					List lv = v as List<Object>
-					if (lv.isEmpty()) {
+				case Iterable:
+					List values = ((Iterable) v).findAll { it != null } as List
+					if (values.isEmpty()) {
 						dm.with(k, [] as String[])
 						break
 					}
-					switch (lv[0]) {
+					switch (values[0]) {
 						case GString:
 						case String:
-							dm.with(k, lv*.toString() as String[])
+							dm.with(k, values*.toString() as String[])
 							break
 						case Number:
-							dm.with(k, lv as Number[])
-							break
-						case Map:
-							List<DynamoDbMapper> mappers = lv.collect { Object item ->
-								new DynamoMap(item as Map<String,Object>).impress (
-									new DynamoMapper(),
-									versioned
-								)
-							}
-							dm.with(k, versioned, mappers as DbMapper[])
+							dm.with(k, values as Number[])
 							break
 						case DbMapper:
-							dm.with (
-								k,
-								versioned,
-								lv as DbMapper[]
-							)
+							dm.with(k, versioned, values as DbMapper[])
 							break
 						case Storable:
-							dm.with (
-								k,
-								versioned,
-								lv as Storable[]
-							)
+						case Map:
+							dm.withItems(k, versioned, values.collect { asItem(it) })
+							break
 					}
 					break
 			}
 		}
 		return dm
+	}
+
+	private static Storable asItem(Object item) {
+		return item instanceof Storable
+			? (Storable) item
+			: new DynamoMap((Map<String, Object>) item)
 	}
 
 	private FieldType fieldType(String k) {

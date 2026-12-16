@@ -246,7 +246,7 @@ class DynamoMapperUSpec extends Specification {
 			mapper.with (
 				'key',
 				true,
-				null as Storable<AttributeValue,Object>[]
+				null as Storable[]
 			)
 
 		then:
@@ -312,6 +312,18 @@ class DynamoMapperUSpec extends Specification {
 			]
 	} // }}}
 	
+	def "incrementing a revision larger than a signed integer keeps the exact value"() {
+		given:
+			def mapper = new DynamoMapper().withVersion('revision', 2147483648L, true)
+
+		when:
+			mapper.incrementVersion()
+
+		then:
+			mapper.storer(false).revision.n() == '2147483649'
+			mapper.versionValues()[':current_revision'].n() == '2147483648'
+	}
+
 	def "Should correctly generate version condition expressions"() { // {{{
 		given:
 			def mapper = new DynamoMapper().tap {

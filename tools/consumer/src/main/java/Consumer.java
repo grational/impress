@@ -1,4 +1,5 @@
 import groovy.lang.GroovySystem;
+import it.grational.storage.DbMapper;
 import it.grational.storage.Storable;
 import it.grational.storage.dynamodb.DynamoDb;
 import it.grational.storage.dynamodb.DynamoDbMapper;
@@ -20,12 +21,21 @@ public final class Consumer implements DynamoStorable {
 		return mapper.with("id", "sample").with("amount", 42);
 	}
 
+	private static final class Order implements Storable {
+		@Override
+		public <S, B> DbMapper<S, B> impress(DbMapper<S, B> mapper, boolean versioned) {
+			return mapper.with("id", "order")
+				.withVersion("revision", 2, versioned)
+				.withItem("line", new Consumer(), versioned);
+		}
+	}
+
 	public static void main(String[] args) {
 		String java = System.getProperty("java.specification.version").replaceFirst("^1\\.", "");
 		if (!java.equals(args[1]) || !GroovySystem.getVersion().equals(args[0]))
 			throw new AssertionError("Unexpected Java or Groovy version");
 
-		Storable<AttributeValue, Object> item = new Consumer();
+		Storable item = new Consumer();
 		Map<String, AttributeValue> mapped = item.impress(new DynamoMapper(), true).storer();
 		if (!"42".equals(mapped.get("amount").n()))
 			throw new AssertionError("Java mapper bridge failed");
@@ -40,12 +50,14 @@ public final class Consumer implements DynamoStorable {
 				return TransactWriteItemsResponse.builder().build();
 			}
 		);
-		Transaction tx = new DynamoDb(client).transaction("replay").put("orders", item);
+		Transaction tx = new DynamoDb(client).transaction("replay").put("orders", new Order());
 		tx.commit();
 		tx.commit();
-		if (writes.size() != 2 || writes.get(0) != writes.get(1) ||
-			!writes.get(0).transactItems().get(0).put().item().equals(mapped))
+		if (writes.size() != 2 || writes.get(0) != writes.get(1))
 			throw new AssertionError("Frozen write or replay failed");
+		Map<String, AttributeValue> saved = writes.get(0).transactItems().get(0).put().item();
+		if (!saved.get("line").m().equals(mapped) || !"3".equals(saved.get("revision").n()))
+			throw new AssertionError("Portable parent or nested DynamoDB item was lost");
 		System.out.println("Java " + java + ", Groovy " + GroovySystem.getVersion());
 	}
 }

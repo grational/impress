@@ -26,7 +26,7 @@ if (selected == null)
 
 group = 'it.grational'
 version = tag ?: "local-${variant}-SNAPSHOT"
-description = 'Groovy and Java object persistence for DynamoDB'
+description = 'Portable object mapping for Groovy and Java with a DynamoDB implementation'
 layout.buildDirectory = file("build/${variant}")
 
 java {

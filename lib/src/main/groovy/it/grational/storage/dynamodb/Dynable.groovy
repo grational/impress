@@ -5,8 +5,6 @@ import groovy.util.logging.Slf4j
 import groovy.transform.ToString
 import groovy.transform.CompileStatic
 import it.grational.storage.DbMapper
-import it.grational.storage.Storable
-import static it.grational.storage.dynamodb.FieldType.*
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 // }}}
 
@@ -19,7 +17,7 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 	includes=['v']
 )
 abstract class Dynable
-	implements Storable<AttributeValue,Object> {
+	implements DynamoStorable {
 	protected Integer v = 0
 
 	protected Dynable() {}
@@ -40,15 +38,11 @@ abstract class Dynable
 	}
 
 	@Override
-	final DbMapper<AttributeValue,Object> impress (
-		DbMapper<AttributeValue,Object> mapper,
+	final DynamoDbMapper impress (
+		DynamoDbMapper mapper,
 		boolean versioned = true
 	) {
-		return (
-			inpress(mapper as DynamoMapper) as DynamoMapper
-		).with ('v', v,
-			versioned ? VERSION : STANDARD
-		)
+		return (DynamoDbMapper) inpress((DynamoMapper) mapper).withVersion('v', v, versioned)
 	}
 
 	protected abstract DbMapper<AttributeValue,Object> inpress (

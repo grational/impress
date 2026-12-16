@@ -56,7 +56,7 @@ class Groovy10CompatibilityUSpec extends Specification {
 		DbMapper<AttributeValue, Object> with (
 			String k,
 			boolean v,
-			Storable<AttributeValue, Object>... ast
+			Storable... ast
 		) {
 			values[k] = AttributeValue.fromL (
 				ast.collect { AttributeValue.fromM(it.impress(new LegacyMapper(), v).storer(v)) }
@@ -74,6 +74,16 @@ class Groovy10CompatibilityUSpec extends Specification {
 				adm.collect { AttributeValue.fromM(it.storer(v)) }
 			)
 			this
+		}
+
+		@Override
+		DbMapper<AttributeValue, Object> withItem(String key, Storable item, boolean versioned) {
+			with(key, item.impress(new LegacyMapper(), versioned), versioned)
+		}
+
+		@Override
+		DbMapper<AttributeValue, Object> withVersion(String key, Number value, boolean versioned) {
+			with(key, value)
 		}
 
 		@Override
@@ -107,13 +117,13 @@ class Groovy10CompatibilityUSpec extends Specification {
 		}
 	}
 
-	static class LegacyStorable implements Storable<AttributeValue, Object> {
+	static class LegacyStorable implements Storable {
 		String id
 		String name
 
 		@Override
-		DbMapper<AttributeValue, Object> impress (
-			DbMapper<AttributeValue, Object> mapper,
+		public <S, B> DbMapper<S, B> impress (
+			DbMapper<S, B> mapper,
 			boolean versioned
 		) {
 			mapper
@@ -122,7 +132,7 @@ class Groovy10CompatibilityUSpec extends Specification {
 		}
 	}
 
-	def "legacy custom DbMapper implementations do not need new 1.1 methods"() {
+	def "a custom mapper can inherit the collection and storer overloads"() {
 		given:
 			LegacyMapper mapper = new LegacyMapper()
 			List<LegacyStorable> items = [

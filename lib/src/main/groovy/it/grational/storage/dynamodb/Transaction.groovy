@@ -22,16 +22,16 @@ class Transaction {
 		this.token = token
 	}
 
-	Transaction put(String table, Storable<AttributeValue, Object> item, boolean versioned = true) {
+	Transaction put(String table, Storable item, boolean versioned = true) {
 		add { TransactionItems.put(table, item, versioned) }
 	}
 
-	Transaction put(String table, Iterable<? extends Storable<AttributeValue, Object>> items, boolean versioned = true) {
-		items.each { Storable<AttributeValue, Object> item -> put(table, item, versioned) }
+	Transaction put(String table, Iterable<? extends Storable> items, boolean versioned = true) {
+		items.each { Storable item -> put(table, item, versioned) }
 		return this
 	}
 
-	Transaction put(String table, Storable<AttributeValue, Object> item, DynamoFilter condition) {
+	Transaction put(String table, Storable item, DynamoFilter condition) {
 		add { TransactionItems.put(table, item, condition) }
 	}
 

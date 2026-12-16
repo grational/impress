@@ -4,18 +4,19 @@
 
 # Impress
 
-Impress is a small DynamoDB persistence library for Groovy and Java. It wraps
-the Amazon Web Services (AWS) Software Development Kit (SDK) for Java 2.x.
-You can build queries, scan tables, filter results, page through items and
-use optimistic locking while keeping access to the underlying DynamoDB model.
+Impress is a persistence library for Groovy and Java. A domain object
+describes its fields once through `Storable`. The caller supplies a
+`DbMapper` that translates those fields into the database representation.
 
-The library is designed around the impression pattern: your object describes
-how it is impressed into a mapper, and Impress handles the DynamoDB request
-shape.
+DynamoDB is the storage implementation shipped with Impress. It uses the
+Amazon Web Services (AWS) Software Development Kit (SDK) for Java 2.x.
+The [Groovy](docs/groovy.md#portable-domain-objects) and
+[Java](docs/java.md#portable-domain-objects) examples show how to keep
+database types out of a domain model, including its nested objects.
 
 ## Why Use It
 
-- Fluent methods for Groovy and Java.
+- Portable objects, nested items, collections and optimistic locking.
 - `DynamoMap` for dynamic, map-like records.
 - `Dynable` for Groovy domain objects with built-in version support.
 - `DynamoStorable` and `DynamoDbMapper` for plain old Java objects (POJOs) and records.
@@ -111,6 +112,8 @@ mapping, and `DynamoMap` as a standard `Map<String, Object>`.
 
 | Type | Purpose |
 | --- | --- |
+| `Storable` | Describes the fields of a portable object using a caller-supplied mapper. |
+| `DbMapper<S, B>` | Maps fields to stored values of type `S` and reconstructs values of type `B`. |
 | `DynamoDb` | Main entry point for table, item, query, scan, update, delete, and batch operations. |
 | `DynamoMap` | Dynamic map-backed item that can be saved directly. |
 | `Dynable` | Groovy base class for versioned domain objects. |
@@ -137,8 +140,9 @@ from that choice. A Java-only project can use any compatible row.
 | 3 | 8 | `v2.0.0-g3` | `v1.3.0-j8g3` |
 
 The unsuffixed tag moves from Groovy 5 to Groovy 6. Applications staying
-on Groovy 5 should select `-g5`. For Groovy 3 and 4, check the
-[Java mapping signature](docs/java.md#upgrading-from-13) before recompiling.
+on Groovy 5 should select `-g5`. If you implement `Storable`, `DbMapper` or
+`DynamoStorable`, follow the [migration guide](docs/java.md#upgrading-from-13)
+before recompiling.
 The [release checks](docs/development.md#release-checks) run locally before
 new tags are published.
 

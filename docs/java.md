@@ -1,26 +1,64 @@
 # Java Guide
 
-Impress can be used directly from Java. The Java-facing API is centered on
-`DynamoStorable` and `DynamoDbMapper`, which remove most of the generic noise
-from the lower-level `Storable<AttributeValue, Object>` contract.
+## Portable domain objects
 
-## Upgrading from 1.3
-
-Every variant uses the same `DynamoStorable` method. If you implemented
-`impress(DbMapper<AttributeValue, Object>, boolean)` for the old Groovy 3
-or 4 build, change the parameter to `DynamoDbMapper` and recompile.
+Implement `Storable` to let the caller choose the storage format. The type
+parameters belong to the method, so the same object can be passed to
+different mappers. `S` represents a stored value and `B` a reconstructed value.
 
 ```java
-@Override
-public DynamoDbMapper impress(DynamoDbMapper mapper, boolean versioned) {
-	return mapper.with("id", id);
+import it.grational.storage.DbMapper;
+import it.grational.storage.Storable;
+import java.util.List;
+
+public final class Folder implements Storable {
+	private String id;
+	private long revision;
+	private Folder owner;
+	private List<Folder> children;
+
+	public Folder(String id, long revision, Folder owner, List<Folder> children) {
+		this.id = id;
+		this.revision = revision;
+		this.owner = owner;
+		this.children = children;
+	}
+
+	@Override
+	public <S, B> DbMapper<S, B> impress(DbMapper<S, B> mapper, boolean versioned) {
+		return mapper.with("id", id)
+			.withVersion("revision", revision, versioned)
+			.withItem("owner", owner, versioned)
+			.withItems("children", versioned, children);
+	}
 }
 ```
 
-The interface forwards generic `Storable` calls to that method. Existing
-Groovy 5 implementations already use this signature. Java 8 users can
-use the JavaBean and collection examples below. Records require a newer
-runtime and are tested on Java 17.
+This example models a write. For typed reads provide a map constructor,
+a no-argument constructor and setters, or a record. The mapper creates a
+fresh child for each nested object. Pass `versioned` explicitly to propagate
+the caller's choice. Overloads without the flag enable versioning by default.
+See [version handling](features.md#optimistic-locking).
+
+## Upgrading from 1.3
+
+- Replace `implements Storable<AttributeValue, Object>` with
+  `implements Storable` and move both types to `impress` as shown above.
+  Pass the object directly to `putItem`, `putItems`, `updateItem` or a transaction.
+- Code that uses DynamoDB key markers or other service-specific features can
+  implement `DynamoStorable`. Every variant uses
+  `DynamoDbMapper impress(DynamoDbMapper mapper, boolean versioned)`.
+  Change the parameter if the old Groovy 3 or 4 variant used `DbMapper`.
+  Passing a DynamoDB-specific model to an unrelated mapper raises
+  `IllegalArgumentException`.
+- Custom `DbMapper` implementations use plain `Storable` for children and
+  implement `withItem(String, Storable, boolean)` and
+  `withVersion(String, Number, boolean)`. The
+  [test document mapper](../lib/src/test/java/it/grational/storage/DocumentMapper.java)
+  shows the contract using only Java values. It is confined to the tests.
+
+Recompile applications after changing the signatures. The JavaBean and
+collection examples work on Java 8. Record examples are tested on Java 17.
 
 ## Connect
 
@@ -127,7 +165,10 @@ User loaded = dynamo
 
 When loading into a JavaBean, Impress uses the no-arg constructor and JavaBean
 setters. DynamoDB numbers are converted to compatible primitive and boxed
-numeric setter types.
+numeric setter types. For a nested property or a collection such as
+`List<Folder>` or `Set<Folder>`, declare a concrete `Storable` type so Impress
+can reconstruct each child. Raw collections carry no element type. A custom
+map constructor receives the original maps and lists and owns their conversion.
 
 The table schema owns key identity. For normal `DynamoStorable` objects, do not
 mark keys in `impress(...)`; Impress can inspect the DynamoDB table schema when

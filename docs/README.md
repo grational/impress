@@ -35,15 +35,16 @@ import static it.grational.storage.dynamodb.DynamoFilter.*;
 
 ## Mental Model
 
-Impress has three main layers:
+1. `Storable.impress` writes an object's fields into a supplied `DbMapper`.
+   Each call can use a different storage implementation.
+2. `DynamoMapper` encodes those fields as DynamoDB values. It maps children
+   separately so only the root controls the conditional write.
+3. `DynamoDb` sends the request and reconstructs objects on reads.
 
-1. `DynamoDb` executes operations against an AWS SDK v2 `DynamoDbClient`.
-2. `DynamoMapper` builds DynamoDB `AttributeValue` maps and update expressions.
-3. Your item type implements `Storable` or `DynamoStorable` and describes how
-   it should be impressed into a mapper.
-
-For dynamic data, use `DynamoMap`. For Groovy domain objects, use `Dynable`.
-For Java domain objects, implement `DynamoStorable`.
+Start with `Storable` in [Groovy](groovy.md#portable-domain-objects) or
+[Java](java.md#portable-domain-objects). Use `DynamoStorable` when you need
+DynamoDB-specific operations. `DynamoMap` handles dynamic data and `Dynable`
+provides a DynamoDB-specific versioned base class.
 
 ## Dependency Version
 

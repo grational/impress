@@ -10,8 +10,6 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClientBuilder
 import software.amazon.awssdk.services.dynamodb.model.*
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 // local
-import it.grational.storage.Storable
-import it.grational.storage.DbMapper
 import it.grational.storage.dynamodb.DynamoFilter
 import static it.grational.storage.dynamodb.DynamoFilter.*
 // }}}
@@ -28,7 +26,7 @@ class ScanBuilderICSpec extends Specification {
 	@ToString(includeNames = true)
 	@EqualsAndHashCode
 	static class TestItem
-		implements Storable<AttributeValue, Object> { // {{{
+		implements DynamoStorable { // {{{
 		String id
 		String data
 		String tagField
@@ -36,8 +34,8 @@ class ScanBuilderICSpec extends Specification {
 		Integer version = 1
 
 		@Override
-		DbMapper<AttributeValue, Object> impress (
-			DbMapper<AttributeValue, Object> mapper,
+		DynamoDbMapper impress (
+			DynamoDbMapper mapper,
 			boolean versioned = true
 		) {
 			mapper.with (

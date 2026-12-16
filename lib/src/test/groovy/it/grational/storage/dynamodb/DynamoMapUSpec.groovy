@@ -246,27 +246,31 @@ class DynamoMapUSpec extends Specification {
 			listAttr.l()[3].m().get('monthName').s() == 'AUGUST'
 	}
 
-	def "Should handle versioning correctly"() {
-		setup:
-			def nestedStorable = new DynamoMap([field: 'value'])
-		and:
-			def mapper1 = new DynamoMapper().tap {
-				with('key', 'value')
-			}
-		and:
-			Map<String, Object> data = [
-				nestedStorable: nestedStorable,
-				nestedMapper: mapper1,
-				storableList: [ nestedStorable ],
-				mapperList: [ mapper1 ]
-			]
+	def "DynamoMap forwards versioning to nested maps and pre-mapped children"() {
+		given:
+			def child = new DynamoMapper().with('key', 'value').withVersion('v', 5, true)
+			def nested = new DynamoMap([child: child])
+			def data = new DynamoMap(
+				nestedStorable: nested,
+				nestedMapper: child,
+				storableList: [nested],
+				mapperList: [child]
+			)
 
 		when:
-			def withVersioning = new DynamoMap(data).impress()
-			def withoutVersioning = new DynamoMap(data).impress()
-			
+			def result = data.impress(new DynamoMapper(), versioned).builder()
+
 		then:
-			noExceptionThrown()
+			result.nestedStorable.child == expected
+			result.nestedMapper == expected
+			result.storableList == [[child: expected]]
+			result.mapperList == [expected]
+			child.builder().v == 5
+
+		where:
+			versioned | expected
+			true      | [key: 'value', v: 5]
+			false     | [key: 'value']
 	}
 
 	def "Should handle GString values in map"() {
