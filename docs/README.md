@@ -14,6 +14,7 @@ This documentation is organized for GitHub readers:
 | [Groovy guide](groovy.md) | You are using Impress from Groovy or Spock tests. |
 | [Java guide](java.md) | You are using Impress from a Java service or want POJO/record examples. |
 | [Feature guide](features.md) | You need details on querying, filtering, pagination, schema creation, billing, projections, or updates. |
+| [Atomic transactions](features.md#atomic-transactions) | You need all-or-nothing writes across tables, conditions, or safe replay after an uncertain response. |
 | [Development and testing](development.md) | You are working on Impress itself or running the integration suite. |
 
 ## Common Imports

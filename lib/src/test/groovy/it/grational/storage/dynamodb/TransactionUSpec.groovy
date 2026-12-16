@@ -1,6 +1,7 @@
 package it.grational.storage.dynamodb
 
 import spock.lang.Specification
+import software.amazon.awssdk.core.exception.SdkClientException
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.*
 
@@ -42,6 +43,42 @@ class TransactionUSpec extends Specification {
 		tx.put('budgets', item)
 		then:
 		thrown(IllegalStateException)
+	}
+
+	def 'an uncertain submission propagates and can only replay the frozen request'() {
+		given:
+		def item = new Item([id: 'one', v: 3, amount: 10])
+		def tx = dynamo.transaction('uncertain').put('budgets', item)
+		def failure = SdkClientException.create('Connection lost')
+		TransactWriteItemsRequest submitted
+
+		when:
+		tx.commit()
+
+		then:
+		1 * client.transactWriteItems(_ as TransactWriteItemsRequest) >> { TransactWriteItemsRequest request ->
+			submitted = request
+			throw failure
+		}
+		def error = thrown(SdkClientException)
+		error.is(failure)
+
+		when:
+		tx.put('journal', new DynamoMap([id: 'entry']))
+
+		then:
+		thrown(IllegalStateException)
+
+		when:
+		item.amount = 99
+		tx.commit()
+
+		then:
+		1 * client.transactWriteItems({ request ->
+			request.is(submitted) &&
+				request.clientRequestToken() == 'uncertain' &&
+				request.transactItems()[0].put().item().amount.n() == '10'
+		} as TransactWriteItemsRequest) >> TransactWriteItemsResponse.builder().build()
 	}
 
 	def 'oversized transaction fails without sending any fragment'() {

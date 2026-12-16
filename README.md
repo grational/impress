@@ -156,13 +156,10 @@ runtime dependency:
 | `1.1.0-g4` | `groovy-4` | 17+ | 4.x | Your application depends on Groovy 4. |
 | `1.1.0-j8g3` | `java-8-groovy-3` | 8+ | 3.x | You are maintaining a Java 8 / Groovy 3 application. |
 
-## License
+## Atomic writes across tables
 
-Impress is open source software released under the MIT License.
-
-### Atomic writes across tables
-
-`transaction(token)` composes one indivisible DynamoDB transaction:
+`transaction(token)` composes one indivisible DynamoDB transaction. See the
+[transaction guide](docs/features.md#atomic-transactions) for failure handling, replay, and limits.
 
 ```groovy
 dynamo.transaction(operationId)
@@ -172,20 +169,27 @@ dynamo.transaction(operationId)
 	.commit()
 ```
 
-Content, version conditions and token are frozen at the first submission. Calling
-`commit()` again reuses the exact request. Composition after submission is rejected,
-including after a failed submission. Replay stops before DynamoDB's ten-minute token
-expiry. The caller must distinguish confirmed cancellation from an unknown outcome;
-never recalculate an uncertain write with a new token.
+The first submission freezes the content, conditions and token. A confirmed
+cancellation leaves all involved tables unchanged. If a timeout leaves the outcome
+unknown, call `commit()` on the same instance within nine minutes of the first
+attempt. Impress reuses the exact request and rejects changes after submission.
+Once the replay window expires, check the stored data before proceeding.
+A new token could apply the same write twice.
 
-Transactions accept at most 100 actions and are never split. DynamoDB atomically
-validates its 4 MB aggregate limit. Existing `putItems` batching remains unchanged.
+Transactions accept at most 100 actions and are never split. DynamoDB
+validates the aggregate limit of 4 megabytes. Existing `putItems` batching
+remains unchanged.
+
 `delete(table, key, condition)` and `update(table, key, changes, condition)` compose
 conditional deletions and attribute changes. `put(table, item, condition)` preserves
 the supplied content and uses the explicit condition, useful for restoring an absent
-record. Versioned puts reuse the mapper's version increment; existing positive
-versions must still exist and match, preventing stale resurrection.
+record. A versioned put with a positive version requires a matching stored
+version. This prevents a stale write from restoring a deleted item.
 
 Primary-key reads opt in to strong consistency with
-`dynamo.getItem(table, key, type).consistent().get()`; default reads are unchanged.
+`dynamo.getItem(table, key, type).consistent().get()`. Default reads are unchanged.
 Published compatibility variants continue to support Groovy 4 and Java 8/Groovy 3.
+
+## License
+
+Impress is open source software released under the MIT License.

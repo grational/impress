@@ -337,3 +337,121 @@ do {
   lastKey = page.last
 } while (lastKey)
 ```
+
+## Atomic Transactions
+
+`DynamoDb.transaction()` groups writes across tables into one indivisible
+DynamoDB request. No writes are sent until `commit()`.
+
+```groovy
+import it.grational.storage.dynamodb.*
+
+// Both tables exist. Use a unique operationId for each logical transaction.
+def tx = dynamo.transaction(operationId)
+	.update('budgets', KeyFilter.of('id', 'budget-1'),
+		new DynamoMapper().with('amount', 90), DynamoFilter.match('amount', 100))
+	.put('journal', new DynamoMap([id: 'entry-1', amount: 10]),
+		new DynamoFilter('attribute_not_exists(#id)', ['#id': 'id'], [:]))
+tx.commit()
+```
+
+Suppose the budget is 100 and the journal entry already exists. The budget
+condition passes, but the journal condition fails. DynamoDB cancels the entire
+transaction, leaving the budget at 100 and the existing entry untouched.
+
+`put` replaces the complete item. `update` changes only the specified
+attributes and supports `new DynamoMapper().remove('attribute')`.
+`delete(table, key, condition)` adds a conditional deletion to the same request.
+
+This separate Java example updates a budget and deletes a matching entry.
+Use a new operation identifier for this transaction.
+
+```java
+DynamoMapper changes = new DynamoMapper();
+changes.with("amount", 90);
+Transaction tx = dynamo.transaction(operationId);
+tx.update("budgets", KeyFilter.of("id", "budget-1"),
+	changes, DynamoFilter.match("amount", 100));
+tx.delete("journal", KeyFilter.of("id", "entry-1"), DynamoFilter.match("amount", 10));
+tx.commit();
+```
+
+### Where Atomicity Comes From
+
+`Transaction` converts the actions to `TransactWriteItem` objects and sends one
+`DynamoDbClient.transactWriteItems(request)` call. DynamoDB guarantees that all
+actions succeed or none do. DynamoDB manages the preparation and commit
+of the transaction internally.
+
+`putItems` splits input into transactions of at most 25 items. Each batch
+is atomic, but a later failure does not undo previous batches. Separate
+`putItems` calls across tables are also separate transactions. Use one
+`Transaction` when all writes must succeed together.
+
+### Conditions And Versions
+
+`put(table, item)` defaults to versioning. For an item whose mapper marks a
+version field, the stored version is incremented and the old version is checked
+in the same atomic request. A positive version must exist and match. Version
+zero allows an absent version field or a matching zero. A stale version cancels
+the whole transaction. Objects without a marked version field have no automatic
+version condition.
+
+`put(table, item, condition)` uses only the supplied condition and preserves the
+mapped values without automatic version increment. `put(table, item, false)`
+also disables automatic version handling. Versioned domain objects are not
+updated in memory on commit. Reload persisted state before a new logical edit.
+
+### Failures And Safe Replay
+
+The first `commit()` builds a request from the current item values and freezes
+its content, conditions and token before calling DynamoDB. Later changes to
+the source objects do not affect that request. Adding actions after submission
+throws `IllegalStateException`, even if the network call failed.
+
+- A confirmed `TransactionCanceledException` means that request did not commit.
+  Inspect `cancellationReasons()` to diagnose conditions or other failures.
+- A connection failure or timeout can leave the outcome unknown. The service
+  might have committed before the response was lost. Exceptions propagate to the
+  caller. Impress does not automatically reconcile the result.
+- Calling `commit()` again on the same instance sends the exact frozen request
+  with the same token. DynamoDB's idempotency guarantee prevents a successful
+  request from being applied twice for ten minutes after it completes.
+  Idempotency means repeated application has the same effect as one application.
+- Impress rejects further submissions nine minutes after the first submission
+  attempt, conservatively before token expiry. Reconcile persisted state if that
+  window expires. Rebuilding an uncertain write with a new token risks
+  applying it twice.
+
+A token must contain 1 to 36 characters. Omitting it generates a random token
+for that instance. The frozen request and timer live only in memory. The class
+does not provide durable recovery across process restarts. Reusing a token with
+changed request parameters within the service window is rejected by DynamoDB.
+An empty transaction commits without a network request.
+
+### Limits And Read Visibility
+
+- Impress rejects more than 100 actions without splitting the transaction.
+- At most 4 megabytes of aggregate item data, validated by DynamoDB, plus its
+  other item and expression limits.
+- Tables must be in the same Amazon Web Services (AWS) account and Region.
+- Two actions cannot target the same item in the same transaction.
+- External side effects fall outside the transaction.
+
+A successful commit does not turn ordinary reads into a snapshot of all items.
+Use `dynamo.getItem(table, key).consistent().get()` for a strongly consistent
+individual read. Separate reads can still straddle another concurrent commit.
+A transactional multi-item snapshot requires DynamoDB `TransactGetItems`, which
+this feature does not expose. Secondary indexes and cross-Region replicas can
+lag behind the committed base-table writes.
+
+See the [DynamoDB transaction contract](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html)
+and [write request constraints](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html).
+
+### Verification
+
+`TransactionUSpec` checks request freezing, replay after a connection error,
+conditions, and rejection of more than 100 actions. `TransactionICSpec` checks
+against DynamoDB Local that a failed condition leaves both tables unchanged,
+that successful replay does not reapply conditions, and that an oversized
+request writes nothing.

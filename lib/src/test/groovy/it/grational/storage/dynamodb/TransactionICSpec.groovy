@@ -12,6 +12,40 @@ class TransactionICSpec extends Specification {
 	def setup() { db.createTable(table, 'id') }
 	def cleanup() { db.dropTable(table); client.close() }
 
+	def 'a failed condition cancels every write across tables'() {
+		given:
+		String journal = table + '_journal'
+		db.createTable(journal, 'id')
+		db.putItem(table, new DynamoMap([id: 'budget', amount: 100]))
+		db.putItem(journal, new DynamoMap([id: 'entry', amount: 10]))
+
+		when:
+		db.transaction()
+			.update(table, KeyFilter.of('id', 'budget'), new DynamoMapper().with('amount', 90), DynamoFilter.match('amount', 100))
+			.put(journal, new DynamoMap([id: 'entry', amount: 20]), DynamoFilter.match('amount', 999))
+			.commit()
+
+		then:
+		def cancellation = thrown(TransactionCanceledException)
+		cancellation.cancellationReasons()*.code() == ['None', 'ConditionalCheckFailed']
+		db.getItem(table, KeyFilter.of('id', 'budget')).consistent().get().amount == 100
+		db.getItem(journal, KeyFilter.of('id', 'entry')).consistent().get().amount == 10
+
+		when:
+		def tx = db.transaction()
+			.update(table, KeyFilter.of('id', 'budget'), new DynamoMapper().with('amount', 90), DynamoFilter.match('amount', 100))
+			.put(journal, new DynamoMap([id: 'entry', amount: 20]), DynamoFilter.match('amount', 10))
+		tx.commit()
+		tx.commit()
+
+		then:
+		db.getItem(table, KeyFilter.of('id', 'budget')).consistent().get().amount == 90
+		db.getItem(journal, KeyFilter.of('id', 'entry')).consistent().get().amount == 20
+
+		cleanup:
+		db.dropTable(journal)
+	}
+
 	def '4 MB rejection is indivisible and 100 small items fit'() {
 		when:
 		db.transaction().put(table, (1..15).collect { new DynamoMap([id: "$it", data: 'x' * 300000]) }).commit()
