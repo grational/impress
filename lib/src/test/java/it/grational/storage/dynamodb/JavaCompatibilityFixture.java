@@ -89,6 +89,14 @@ public final class JavaCompatibilityFixture {
 		return map;
 	}
 
+	public static List<JavaBean> latest(DynamoDb db, KeyFilter key) {
+		return db.query("orders", key, JavaBean.class)
+			.backward()
+			.limit(2)
+			.take(3)
+			.list();
+	}
+
 	public static KeyFilter keyFilter() {
 		return KeyFilter
 			.partition("id", "user-1")

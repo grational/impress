@@ -162,18 +162,36 @@ List<DynamoMap> segment = dynamo.scan('users')
 
 ## `take()` Versus `limit()`
 
-`take(n)` controls the total number of returned items across all pages.
+Both `query` and `scan` support the same controls for `list()`.
 
-`limit(n)` bounds the items DynamoDB evaluates per request, before filtering.
-`list()` follows the continuation keys, including on empty filtered pages.
-Use `paged(n, lastKey)` for a single page. For a segmented scan, resume
-each page with its own segment number, total segment count and key.
+- `limit(n)` bounds the number of items evaluated per request before filtering.
+- `take(n)` stops after collecting at most `n` matching items across all pages.
+- With both, each request evaluates at most the smaller of the page limit
+  and the number of matches still needed. An empty filtered page with a
+  continuation key still leads to another request.
+
+```groovy
+def orders = dynamo.query('orders', KeyFilter.of('customerId', 'customer-1'))
+	.backward()
+	.limit(2)
+	.take(5)
+	.list()
+```
+
+With five small matching orders, the successive request limits are 2, 2 and 1.
+Without `take(5)`, `list()` follows the continuation keys to the end.
+
+For manual pagination, `paged(n, lastKey)` makes one request with its own
+explicit limit. The `limit()` and `take()` settings only apply to `list()`.
+For a segmented scan, resume each page with the same segment number and total
+segment count, using that segment's own continuation key.
 
 ```groovy
 dynamo.scan('users')
-  .filter(match('status', 'active'))
-  .take(25)
-  .list()
+	.filter(match('status', 'active'))
+	.limit(10)
+	.take(25)
+	.list()
 ```
 
 ## Filtering

@@ -6,6 +6,7 @@ import java.lang.reflect.ParameterizedType
 import java.lang.reflect.Type
 import groovy.util.logging.Slf4j
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.transform.TypeChecked
 import groovy.transform.TypeCheckingMode
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
@@ -540,9 +541,49 @@ class DynamoDb {
 		return new ScanBuilder(this, table, type)
 	}
 
-	/**
-	 * Helper method to retrieve all results by automatically handling pagination
-	 */
+	private static <T> List<T> collectPages (
+		Integer limit,
+		Integer takeResults,
+		Closure<PagedResult<T>> fetch
+	) {
+		if (takeResults != null && takeResults <= 0)
+			return []
+
+		List<T> results = []
+		Map<String, AttributeValue> last = [:]
+		do {
+			int pageSize = limit ?: 0
+			if (takeResults != null) {
+				int remaining = takeResults - results.size()
+				pageSize = pageSize > 0 ? Math.min(pageSize, remaining) : remaining
+			}
+
+			PagedResult<T> page = fetch.call(pageSize, last)
+			results.addAll(page.items)
+			// A filter can empty a page while its cursor still points to the next one.
+			last = page.last
+		} while (last && (takeResults == null || results.size() < takeResults))
+
+		return takeResults == null ? results : results.take(takeResults)
+	}
+
+	@PackageScope
+	<T extends Storable> List<T> queryPages (
+		String table,
+		String index,
+		KeyFilter key,
+		DynamoFilter filter,
+		List<String> fields,
+		Class<T> type,
+		boolean forward,
+		Integer limit,
+		Integer takeResults
+	) {
+		return collectPages(limit, takeResults) { int pageSize, Map<String, AttributeValue> last ->
+			query(table, index, key, filter, fields, type, pageSize, last, forward)
+		}
+	}
+
 	<T extends Storable> List<T> queryAll (
 		String table,
 		String index = null,
@@ -552,25 +593,7 @@ class DynamoDb {
 		Class<T> type = DynamoMap.class,
 		boolean forward = true
 	) { // {{{
-		List<T> results = []
-		Map<String, AttributeValue> lastEvaluatedKey = [:]
-		do {
-			PagedResult<T> paged = query (
-				table,
-				index,
-				key,
-				filter,
-				fields,
-				type,
-				0, // disable limit
-				lastEvaluatedKey,
-				forward
-			)
-			results.addAll(paged.items)
-			lastEvaluatedKey = paged.last
-		} while(lastEvaluatedKey)
-
-		return results
+		return queryPages(table, index, key, filter, fields, type, forward, null, null)
 	} // }}}
 
 	<T extends Storable> List<T> queryWithTake (
@@ -583,29 +606,7 @@ class DynamoDb {
 		boolean forward = true,
 		Integer size
 	) { // {{{
-		if (size == null || size == 0)
-			return []
-
-		List<T> results = []
-		Map<String, AttributeValue> lastEvaluatedKey = [:]
-		do {
-			int limit = size - results.size()
-			PagedResult<T> paged = query (
-				table,
-				index,
-				key,
-				filter,
-				fields,
-				type,
-				limit,
-				lastEvaluatedKey,
-				forward
-			)
-			results.addAll(paged.items)
-			lastEvaluatedKey = paged.last
-		} while (lastEvaluatedKey && results.size() < size)
-
-		return results.take(size)
+		return queryPages(table, index, key, filter, fields, type, forward, null, size ?: 0)
 	} // }}}
 
 	<T extends Storable> PagedResult<T> query (
@@ -1543,30 +1544,9 @@ class DynamoDb {
 			takeResults
 		)
 
-		if (takeResults == null || takeResults == 0) {
-			return []
+		return collectPages(limit, takeResults ?: 0) { int pageSize, Map<String, AttributeValue> last ->
+			scan(table, filter, projection, type, pageSize, last, segment, totalSegments)
 		}
-
-		List<T> results = []
-		Map<String, AttributeValue> lastEvaluatedKey = [:]
-		do {
-			int remaining = takeResults - results.size()
-			int currentLimit = limit != null && limit > 0 ? Math.min(limit, remaining) : remaining
-			PagedResult<T> paged = scan (
-				table,
-				filter,
-				projection,
-				type,
-				currentLimit,
-				lastEvaluatedKey,
-				segment,
-				totalSegments
-			)
-			results.addAll(paged.items)
-			lastEvaluatedKey = paged.last
-		} while (lastEvaluatedKey && results.size() < takeResults)
-
-		return results.take(takeResults)
 	} // }}}
 
 }

@@ -17,7 +17,8 @@ class QueryBuilder<T extends Storable> {
 	private List<String> fields
 	private Class<T> type
 	private boolean forward = true
-	private Integer size
+	private Integer limit
+	private Integer takeResults
 	// }}}
 
 	// constructor {{{
@@ -85,52 +86,36 @@ class QueryBuilder<T extends Storable> {
 		return this
 	}
 
-	QueryBuilder<T> take(Integer size) {
-		this.size = size
+	QueryBuilder<T> limit(Integer limit) {
+		this.limit = limit
+		return this
+	}
+
+	QueryBuilder<T> take(Integer takeResults) {
+		this.takeResults = takeResults
 		return this
 	}
 	// }}}
 
 	List<T> list() { // {{{
-		if (size != null) {
-			return dynamoDb.queryWithTake (
-				table,
-				index,
-				key,
-				filter,
-				fields,
-				type,
-				forward,
-				size
-			)
-		} else {
-			return dynamoDb.queryAll (
-				table,
-				index,
-				key,
-				filter,
-				fields,
-				type,
-				forward
-			)
-		}
-	} // }}}
-
-	PagedResult<T> paged ( // {{{
-		int limit,
-		Map<String, AttributeValue> lastKey = null
-	) {
-		return dynamoDb.query (
+		return dynamoDb.queryPages (
 			table,
 			index,
 			key,
 			filter,
 			fields,
 			type,
+			forward,
 			limit,
-			lastKey,
-			forward
+			takeResults
 		)
+	} // }}}
+
+	PagedResult<T> paged ( // {{{
+		int limit,
+		Map<String, AttributeValue> lastKey = null
+	) {
+		return paged(limit, lastKey, forward)
 	} // }}}
 
 	PagedResult<T> paged ( // {{{

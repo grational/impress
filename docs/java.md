@@ -347,6 +347,7 @@ Query:
 List<AuditEvent> events = dynamo
 	.query("events", KeyFilter.of("streamId", "user-1"), AuditEvent.class)
 	.backward()
+	.limit(5)
 	.take(20)
 	.list();
 ```

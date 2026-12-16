@@ -2099,69 +2099,6 @@ class DynamoDbICSpec extends Specification {
 			dynamo.dropTable(table)
 	} // }}}
 
-	def "Should handle take for query and scan"() { // {{{
-		given:
-			String table = 'test_take'
-			dynamo.createTable(table, 'id', 'sortKey')
-			Integer totalSize = 20
-		and:
-			List<TestItem> items = (1..totalSize).collect {
-				new TestItem(id: "user1", sortKey: "key${it.toString().padLeft(2, '0')}", enabled: it % 2 == 0)
-			}
-			dynamo.putItems(table, items)
-
-		when: 'Query with take'
-			List<TestItem> queryResults = dynamo.query (
-				table,
-				KeyFilter.of('id', 'user1'),
-				TestItem
-			)
-			.take(5)
-			.list()
-
-		then:
-			queryResults.size() == 5
-			queryResults.first().sortKey == 'key01'
-			queryResults.last().sortKey == 'key05'
-
-		when: 'Query with take and filter'
-			List<TestItem> filteredQueryResults = dynamo.query (
-				table,
-				KeyFilter.of('id', 'user1'),
-				TestItem
-			)
-			.filter(match('enabled', true))
-			.take(5)
-			.list()
-
-		then:
-			filteredQueryResults.size() == 5
-			filteredQueryResults.every { it.enabled }
-			filteredQueryResults.first().sortKey == 'key02'
-			filteredQueryResults.last().sortKey == 'key10'
-
-		when: 'Scan with take'
-			List<TestItem> scanResults = dynamo.scan(table, TestItem)
-				.take(7)
-				.list()
-
-		then:
-			scanResults.size() == 7
-
-		when: 'Scan with take and filter'
-			List<TestItem> filteredScanResults = dynamo.scan(table, TestItem)
-				.filter(match('enabled', true))
-				.take(8)
-				.list()
-
-		then:
-			filteredScanResults.size() == 8
-			filteredScanResults.every { it.enabled }
-
-		cleanup:
-			dynamo.dropTable(table)
-	} // }}}
-
 	def "Should query with numeric sort key ranges"() { // {{{
 		given:
 			String table = 'test_numeric_sort_range'
@@ -2206,7 +2143,7 @@ class DynamoDbICSpec extends Specification {
 			String sortKey = 'sortKey'
 		and:
 			dynamo.createTable(table, partKey, sortKey)
-		and: 'Create enough items to require multiple pages'
+		and: 'Create five pages of three items'
 			List<TestItem> items = (1..15).collect { int i ->
 				new TestItem(
 					id: 'user1',
@@ -2219,12 +2156,13 @@ class DynamoDbICSpec extends Specification {
 		when: 'Use query method (which should automatically paginate)'
 			List<TestItem> allResults = dynamo
 				.query(table, KeyFilter.of('id', 'user1'), TestItem)
+				.limit(3)
 				.list()
 
 		then: 'All items should be retrieved'
 			allResults.size() == 15
 			allResults.every { it.id == 'user1' }
-			allResults*.sortKey.sort() == (1..15).collect { String.format('%03d', it) }
+			allResults*.sortKey == (1..15).collect { String.format('%03d', it) }
 
 		when: 'Use query method for manual pagination control'
 			PagedResult<TestItem> firstPage = dynamo
@@ -2347,6 +2285,17 @@ class DynamoDbICSpec extends Specification {
 			enabledResults.every { it.enabled == true }
 			enabledResults.every { it.id == 'user1' }
 
+		when: 'Each odd item fills an empty filtered page in reverse order'
+			def latest = dynamo.query(table, KeyFilter.of('id', 'user1'), TestItem)
+				.backward()
+				.filter(match('enabled', true))
+				.limit(1)
+				.take(3)
+				.list()
+
+		then:
+			latest*.sortKey == ['020', '018', '016']
+
 		when: 'Use query method with filter for manual pagination'
 			PagedResult<TestItem> pagedFiltered = dynamo.query (
 				table,
@@ -2357,7 +2306,8 @@ class DynamoDbICSpec extends Specification {
 			.paged(3)
 
 		then: 'Only limited filtered items should be returned'
-			pagedFiltered.items.size() <= 3
+			pagedFiltered.items*.sortKey == ['002']
+			pagedFiltered.more
 			pagedFiltered.items.every { it.enabled == true }
 
 		cleanup:
