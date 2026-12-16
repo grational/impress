@@ -22,7 +22,7 @@ class DynamoNestedFieldsICSpec extends Specification {
 	@Shared
 	DynamoDb dynamo
 	@Shared
-	URI endpoint = 'http://localhost:8888'.toURI()
+	URI endpoint = LocalEndpoint.uri
 	@Shared
 	String tableName = 'TestNestedFieldsTable'
 	// }}}

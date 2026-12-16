@@ -60,7 +60,7 @@ class DynamoMap implements DynamoStorable, Map<String, Object> {
 	@Override
 	DynamoDbMapper impress (
 		DbMapper<AttributeValue, Object> mapper,
-		boolean versioned
+		boolean versioned = false
 	) {
 		DynamoDbMapper dm = mapper as DynamoDbMapper
 		__data.each { String k, Object v ->
@@ -68,7 +68,7 @@ class DynamoMap implements DynamoStorable, Map<String, Object> {
 			switch (v) {
 				case GString:
 				case String:
-					dm.with(k, v.toString(), ftype)
+					dm.with(k, String.valueOf(v), ftype)
 					break
 				case Number:
 					dm.with(k, v as Number, ftype)

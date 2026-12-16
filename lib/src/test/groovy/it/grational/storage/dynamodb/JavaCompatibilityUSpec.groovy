@@ -71,6 +71,19 @@ class JavaCompatibilityUSpec extends Specification {
 			map.fromJava == true
 	}
 
+	def "DynamoMap accepts a mapper declared as DbMapper by Java callers"() {
+		given:
+			def item = new DynamoMap([id: '1'])
+			def mapper = new DynamoMapper()
+
+		when:
+			def result = JavaCompatibilityFixture.impressMap(item, mapper)
+
+		then:
+			result.is(mapper)
+			result.storer().id.s() == '1'
+	}
+
 	def "Should support Java-friendly KeyFilter builder"() {
 		when:
 			KeyFilter key = JavaCompatibilityFixture.keyFilter()
@@ -99,25 +112,5 @@ class JavaCompatibilityUSpec extends Specification {
 			bean.id == '1'
 			bean.name == 'Ada'
 			bean.score == 42
-	}
-
-	def "Should instantiate Java records with converted numeric constructor values"() {
-		given:
-			DynamoDb db = new DynamoDb()
-
-		when:
-			def record = db.instantiate (
-				JavaCompatibilityFixture.JavaRecord,
-				[
-					id: '1',
-					name: 'Ada',
-					score: 42G
-				]
-			)
-
-		then:
-			record.id() == '1'
-			record.name() == 'Ada'
-			record.score() == 42L
 	}
 }

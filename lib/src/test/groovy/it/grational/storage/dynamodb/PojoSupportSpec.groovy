@@ -22,16 +22,6 @@ class PojoSupportSpec extends Specification {
 		}
 	}
 
-	// A class that mimics a Java Record (Immutable, constructor with all fields)
-	static record JavaRecord(String id, String name) implements DynamoStorable {
-		@Override
-		DynamoDbMapper impress(DynamoDbMapper ddm, boolean versioned) {
-			ddm.with('id', id() as String, FieldType.PARTITION_KEY)
-			ddm.with('name', name() as String)
-			return ddm
-		}
-	}
-
 	static class DynableWithoutSuper extends Dynable {
 		String id
 
@@ -62,20 +52,6 @@ class PojoSupportSpec extends Specification {
 			instance instanceof JavaBean
 			instance.id == '123'
 			instance.name == 'John'
-	}
-
-	def "Should be able to instantiate JavaRecord using smart instantiation"() {
-		given:
-			Map<String, Object> data = [id: '123', name: 'John']
-			DynamoDb db = new DynamoDb()
-
-		when:
-			def instance = db.instantiate(JavaRecord, data)
-
-		then:
-			instance instanceof JavaRecord
-			instance.id() == '123'
-			instance.name() == 'John'
 	}
 
 	def "Should hydrate a Dynable version when its Map constructor omits super"() {

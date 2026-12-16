@@ -20,6 +20,7 @@ class DynamoDb {
 	// fields {{{
 	private final DynamoDbClient client
 	private final static Integer maxTransactions = 25
+	private static final boolean supportsRecords = Class.getMethods().any { it.name == 'isRecord' }
 	// }}}
 
 	DynamoDb(DynamoDbClient client) { // {{{
@@ -294,7 +295,7 @@ class DynamoDb {
 
 	@TypeChecked(TypeCheckingMode.SKIP)
 	private <T> T instantiateFallback(Class<T> type, Map<String, Object> data) {
-		if ( type.isRecord() ) {
+		if (supportsRecords && type.isRecord()) {
 			def components = type.recordComponents
 			def constructor = type.getDeclaredConstructor (
 				components.collect { it.type } as Class[]

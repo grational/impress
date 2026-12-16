@@ -5,7 +5,7 @@ import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.*
 
 class TransactionICSpec extends Specification {
-	def client = DynamoDbClient.builder().endpointOverride(URI.create('http://localhost:8888')).build()
+	def client = DynamoDbClient.builder().endpointOverride(LocalEndpoint.uri).build()
 	def db = new DynamoDb(client)
 	String table = 'atomic_' + UUID.randomUUID().toString().replace('-', '')
 

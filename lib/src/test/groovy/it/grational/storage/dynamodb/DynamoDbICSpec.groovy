@@ -23,7 +23,7 @@ class DynamoDbICSpec extends Specification {
 	@Shared
 	DynamoDb dynamo
 	@Shared
-	URI endpoint = 'http://localhost:8888'.toURI()
+	URI endpoint = LocalEndpoint.uri
 	// }}}
 
 	def setupSpec() { // {{{

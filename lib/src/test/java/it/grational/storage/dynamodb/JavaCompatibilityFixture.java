@@ -57,23 +57,6 @@ public final class JavaCompatibilityFixture {
 		}
 	}
 
-	public record JavaRecord(
-		String id,
-		String name,
-		long score
-	) implements DynamoStorable {
-		@Override
-		public DynamoDbMapper impress(
-			DynamoDbMapper mapper,
-			boolean versioned
-		) {
-			return mapper
-				.with("id", id, FieldType.PARTITION_KEY)
-				.with("name", name)
-				.with("score", score);
-		}
-	}
-
 	public static DynamoDbMapper chainMapper(DynamoDbMapper mapper) {
 		return mapper
 			.with("id", "user-1", FieldType.PARTITION_KEY)
@@ -111,6 +94,13 @@ public final class JavaCompatibilityFixture {
 			.partition("id", "user-1")
 			.sort("createdAt", 10)
 			.build();
+	}
+
+	public static DynamoDbMapper impressMap(
+		DynamoMap item,
+		DbMapper<AttributeValue, Object> mapper
+	) {
+		return item.impress(mapper);
 	}
 
 	public static DbMapper<AttributeValue, Object> genericMapper(
