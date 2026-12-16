@@ -1,0 +1,30 @@
+plugins {
+	id 'application'
+}
+
+apply from: file('../../gradle/variants.gradle')
+
+def expected = variants[providers.gradleProperty('expectedVariant').get()]
+def release = providers.gradleProperty('releaseTag').get()
+
+repositories {
+	exclusiveContent {
+		forRepository {
+			maven {
+				url = uri(providers.gradleProperty('stagingRepository').get())
+			}
+		}
+		filter { includeModule 'com.github.grational', 'impress' }
+	}
+	mavenCentral()
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(expected.java)
+dependencies {
+	implementation "com.github.grational:impress:${release}"
+}
+
+application.mainClass = 'Consumer'
+run {
+	args expected.groovy, expected.java.toString()
+}
