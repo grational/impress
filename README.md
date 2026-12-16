@@ -5,9 +5,9 @@
 # Impress
 
 Impress is a small DynamoDB persistence library for Groovy and Java. It wraps
-the AWS SDK v2 client with fluent table, item, query, scan, filter, projection,
-pagination, and optimistic-locking APIs while keeping the underlying DynamoDB
-model visible when you need it.
+the Amazon Web Services (AWS) Software Development Kit (SDK) for Java 2.x.
+You can build queries, scan tables, filter results, page through items and
+use optimistic locking while keeping access to the underlying DynamoDB model.
 
 The library is designed around the impression pattern: your object describes
 how it is impressed into a mapper, and Impress handles the DynamoDB request
@@ -15,10 +15,10 @@ shape.
 
 ## Why Use It
 
-- Natural Groovy and Java APIs over the AWS DynamoDB SDK.
+- Fluent methods for Groovy and Java.
 - `DynamoMap` for dynamic, map-like records.
 - `Dynable` for Groovy domain objects with built-in version support.
-- `DynamoStorable` and `DynamoDbMapper` for Java POJOs and records.
+- `DynamoStorable` and `DynamoDbMapper` for plain old Java objects (POJOs) and records.
 - Fluent `getItem`, `query`, and `scan` builders.
 - Rich filter expressions, including nested paths and escaped literal dots.
 - Automatic pagination helpers and explicit paged access.
@@ -27,17 +27,18 @@ shape.
 
 ## Installation
 
-Impress is published through JitPack.
+Impress is published through JitPack. Replace `VERSION` with a published tag
+from the [compatibility table](#compatibility).
 
 **Gradle**
 
 ```groovy
 repositories {
-  maven { url = 'https://jitpack.io' }
+	maven { url = 'https://jitpack.io' }
 }
 
 dependencies {
-  implementation 'com.github.grational:impress:VERSION'
+	implementation 'com.github.grational:impress:VERSION'
 }
 ```
 
@@ -45,16 +46,16 @@ dependencies {
 
 ```xml
 <repositories>
-  <repository>
-    <id>jitpack.io</id>
-    <url>https://jitpack.io</url>
-  </repository>
+	<repository>
+		<id>jitpack.io</id>
+		<url>https://jitpack.io</url>
+	</repository>
 </repositories>
 
 <dependency>
-  <groupId>com.github.grational</groupId>
-  <artifactId>impress</artifactId>
-  <version>VERSION</version>
+	<groupId>com.github.grational</groupId>
+	<artifactId>impress</artifactId>
+	<version>VERSION</version>
 </dependency>
 ```
 
@@ -67,29 +68,29 @@ import static it.grational.storage.dynamodb.DynamoFilter.*
 def dynamo = new DynamoDb()
 
 dynamo.createTable(
-  'users',
-  'id',
-  [Index.of('email')] as Index[]
+	'users',
+	'id',
+	[Index.of('email')] as Index[]
 )
 
 dynamo.putItem('users', new DynamoMap(
-  id: 'user-1',
-  name: 'Ada Lovelace',
-  email: 'ada@example.com',
-  profile: [
-    department: 'Engineering',
-    skills: ['Groovy', 'DynamoDB']
-  ]
+	id: 'user-1',
+	name: 'Ada Lovelace',
+	email: 'ada@example.com',
+	profile: [
+		department: 'Engineering',
+		skills: ['Groovy', 'DynamoDB']
+	]
 ))
 
 DynamoMap user = dynamo.getItem('users', KeyFilter.of('id', 'user-1'))
-  .fields('id', 'name', 'profile.department')
-  .get()
+	.fields('id', 'name', 'profile.department')
+	.get()
 
 List<DynamoMap> engineers = dynamo.scan('users')
-  .filter(match('profile.department', 'Engineering'))
-  .take(25)
-  .list()
+	.filter(match('profile.department', 'Engineering'))
+	.take(25)
+	.list()
 ```
 
 ## Documentation
@@ -106,7 +107,7 @@ Start with the Java guide if you are integrating Impress from a Java service.
 It includes POJO and record examples, Java-friendly mapper chaining, collection
 mapping, and `DynamoMap` as a standard `Map<String, Object>`.
 
-## Core API
+## Core types
 
 | Type | Purpose |
 | --- | --- |
@@ -122,39 +123,37 @@ mapping, and `DynamoMap` as a standard `Map<String, Object>`.
 | `BillingOptions` | On-demand or provisioned billing configuration for table creation. |
 | `PagedResult` | Items plus continuation metadata for manual pagination. |
 
-## Local Development
-
-The repository includes a DynamoDB Local Docker Compose configuration:
-
-```bash
-cd lib
-docker compose up -d
-```
-
-The local endpoint is exposed at `http://localhost:8888`.
-
-Useful Gradle commands:
-
-```bash
-./gradlew :lib:compileTestJava :lib:compileTestGroovy
-./gradlew :lib:test --tests it.grational.storage.dynamodb.JavaCompatibilityUSpec
-./gradlew :lib:test
-```
-
-The full `:lib:test` task includes integration specs that require DynamoDB
-Local to be running.
-
 ## Compatibility
 
-The default release line targets Java 17 bytecode and Groovy 5. Compatibility
-releases are organized around Groovy major versions because Groovy is also a
-runtime dependency:
+Starting with 2.0, all variants come from the same commit. Choose the Groovy
+major version used by your application. The minimum Java version follows
+from that choice. A Java-only project can use any compatible row.
 
-| Version | Branch | Java | Groovy | Use It When |
-| --- | --- | --- | --- | --- |
-| `1.1.0` | `main` | 17+ | 5.x | You are on the current Groovy line. |
-| `1.1.0-g4` | `groovy-4` | 17+ | 4.x | Your application depends on Groovy 4. |
-| `1.1.0-j8g3` | `java-8-groovy-3` | 8+ | 3.x | You are maintaining a Java 8 / Groovy 3 application. |
+| Groovy | Minimum Java for 2.0 | Planned 2.0 tag | Previous tag |
+| --- | --- | --- | --- |
+| 6 | 17 | `v2.0.0` | — |
+| 5 | 11 | `v2.0.0-g5` | `v1.3.0` |
+| 4 | 8 | `v2.0.0-g4` | `v1.3.0-g4` |
+| 3 | 8 | `v2.0.0-g3` | `v1.3.0-j8g3` |
+
+The unsuffixed tag moves from Groovy 5 to Groovy 6. Applications staying
+on Groovy 5 should select `-g5`. For Groovy 3 and 4, check the
+[Java mapping signature](docs/java.md#upgrading-from-13) before recompiling.
+The [release checks](docs/development.md#release-checks) run locally before
+new tags are published.
+
+## Local Development
+
+Use Java 17 to run Gradle. Integration tests start a private, in-memory
+DynamoDB Local instance automatically.
+
+```bash
+./gradlew :lib:check
+./gradlew :lib:check -Pvariant=g3
+```
+
+See [development and testing](docs/development.md) for individual tests,
+Java records and the full compatibility matrix.
 
 ## Atomic writes across tables
 
@@ -188,7 +187,6 @@ version. This prevents a stale write from restoring a deleted item.
 
 Primary-key reads opt in to strong consistency with
 `dynamo.getItem(table, key, type).consistent().get()`. Default reads are unchanged.
-Published compatibility variants continue to support Groovy 4 and Java 8/Groovy 3.
 
 ## License
 

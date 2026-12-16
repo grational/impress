@@ -4,6 +4,24 @@ Impress can be used directly from Java. The Java-facing API is centered on
 `DynamoStorable` and `DynamoDbMapper`, which remove most of the generic noise
 from the lower-level `Storable<AttributeValue, Object>` contract.
 
+## Upgrading from 1.3
+
+Every variant uses the same `DynamoStorable` method. If you implemented
+`impress(DbMapper<AttributeValue, Object>, boolean)` for the old Groovy 3
+or 4 build, change the parameter to `DynamoDbMapper` and recompile.
+
+```java
+@Override
+public DynamoDbMapper impress(DynamoDbMapper mapper, boolean versioned) {
+	return mapper.with("id", id);
+}
+```
+
+The interface forwards generic `Storable` calls to that method. Existing
+Groovy 5 implementations already use this signature. Java 8 users can
+use the JavaBean and collection examples below. Records require a newer
+runtime and are tested on Java 17.
+
 ## Connect
 
 ```java
@@ -182,12 +200,14 @@ dynamo.putItem("users", item);
 For nested data:
 
 ```java
+import java.util.Arrays;
+
 DynamoMap user = new DynamoMap();
 user.put("id", "user-1");
-user.put("profile", Map.of(
-	"department", "Engineering",
-	"skills", List.of("Java", "DynamoDB")
-));
+DynamoMap profile = new DynamoMap();
+profile.put("department", "Engineering");
+profile.put("skills", Arrays.asList("Java", "DynamoDB"));
+user.put("profile", profile);
 
 dynamo.putItem("users", user);
 ```
@@ -211,7 +231,7 @@ Nested objects and lists are supported without converting Java collections to
 arrays:
 
 ```java
-List<User> users = List.of(
+List<User> users = Arrays.asList(
 	new User("u1", "ada@example.com", "Ada"),
 	new User("u2", "grace@example.com", "Grace")
 );
@@ -224,7 +244,7 @@ DynamoDbMapper mapper = new DynamoMapper()
 Use `withMappers` when you already have mapper instances:
 
 ```java
-List<DynamoMapper> entries = List.of(
+List<DynamoDbMapper> entries = Arrays.asList(
 	new DynamoMapper().with("id", "a"),
 	new DynamoMapper().with("id", "b")
 );
@@ -247,8 +267,8 @@ consulting DynamoDB:
 ```java
 import static it.grational.storage.dynamodb.FieldType.*;
 
-DynamoDbMapper mapper = new DynamoMapper()
-	.with("id", "user-1", PARTITION_KEY)
+DynamoMapper mapper = new DynamoMapper();
+mapper.with("id", "user-1", PARTITION_KEY)
 	.with("createdAt", 1700000000L, SORT_KEY)
 	.with("name", "Ada");
 
@@ -259,8 +279,8 @@ If the mapper is passed to a `DynamoDb` operation with a table name, explicit
 markers are usually unnecessary:
 
 ```java
-DynamoDbMapper update = new DynamoMapper()
-	.with("id", "user-1")
+DynamoMapper update = new DynamoMapper();
+update.with("id", "user-1")
 	.with("name", "Ada Lovelace");
 
 dynamo.updateItem("users", update);
@@ -271,12 +291,11 @@ key fields internally.
 
 ## Get, Query, And Scan
 
-Java callers can use `returning(Class<T>)` instead of Groovy’s `as(...)` method.
+Pass the result class directly so Java can infer the type of the builder.
 
 ```java
 User user = dynamo
-	.getItem("users", KeyFilter.of("id", "user-1"))
-	.returning(User.class)
+	.getItem("users", KeyFilter.of("id", "user-1"), User.class)
 	.fields("id", "email", "name")
 	.get();
 ```
@@ -285,8 +304,7 @@ Query:
 
 ```java
 List<AuditEvent> events = dynamo
-	.query("events", KeyFilter.of("streamId", "user-1"))
-	.returning(AuditEvent.class)
+	.query("events", KeyFilter.of("streamId", "user-1"), AuditEvent.class)
 	.backward()
 	.take(20)
 	.list();
@@ -298,8 +316,7 @@ Scan:
 import static it.grational.storage.dynamodb.DynamoFilter.*;
 
 List<User> activeUsers = dynamo
-	.scan("users")
-	.returning(User.class)
+	.scan("users", User.class)
 	.filter(match("status", "active"))
 	.fields("id", "email", "name")
 	.take(50)
@@ -328,7 +345,7 @@ KeyFilter recent = KeyFilter
 	.sort(greater("createdAt", 1700000000L))
 	.build();
 
-List<DynamoMap> events = dynamo.query("events", recent).list();
+List<DynamoMap> events = dynamo.query("events", recent, DynamoMap.class).list();
 ```
 
 ## Table Creation And Billing
@@ -392,8 +409,7 @@ public final class UserRepository {
 
 	public List<User> activeUsers(int count) {
 		return dynamo
-			.scan(table)
-			.returning(User.class)
+			.scan(table, User.class)
 			.filter(match("status", "active"))
 			.take(count)
 			.list();
