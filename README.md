@@ -132,7 +132,7 @@ Starting with 2.0, all variants come from the same commit. Choose the Groovy
 major version used by your application. The minimum Java version follows
 from that choice. A Java-only project can use any compatible row.
 
-| Groovy | Minimum Java for 2.0 | Planned 2.0 tag | Previous tag |
+| Groovy | Minimum Java for 2.0 | 2.0 tag | Previous tag |
 | --- | --- | --- | --- |
 | 6 | 17 | `v2.0.0` | — |
 | 5 | 11 | `v2.0.0-g5` | `v1.3.0` |
