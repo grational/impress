@@ -112,7 +112,9 @@ class ScanBuilder<T extends Storable<AttributeValue, Object>> {
 			fields,
 			type,
 			limit,
-			lastKey
+			lastKey,
+			segment,
+			totalSegments
 		)
 	} // }}}
 

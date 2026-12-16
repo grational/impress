@@ -164,8 +164,10 @@ List<DynamoMap> segment = dynamo.scan('users')
 
 `take(n)` controls the total number of returned items across all pages.
 
-`limit(n)` controls DynamoDB page size. It is useful when you want manual
-pagination or predictable request sizes.
+`limit(n)` bounds the items DynamoDB evaluates per request, before filtering.
+`list()` follows the continuation keys, including on empty filtered pages.
+Use `paged(n, lastKey)` for a single page. For a segmented scan, resume
+each page with its own segment number, total segment count and key.
 
 ```groovy
 dynamo.scan('users')

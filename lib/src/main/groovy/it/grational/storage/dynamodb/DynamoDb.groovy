@@ -1373,33 +1373,15 @@ class DynamoDb {
 		return segments
 	} // }}}
 
-	/**
-	 * Complete version of scan with all parameters - returns PagedResult for manual pagination control
-	 * Note: limit parameter is required to distinguish from List<T> scan methods
-	 */
-	<T extends Storable<AttributeValue,Object>> PagedResult<T> scan (
+	private ScanRequest scanRequest (
 		String table,
 		DynamoFilter filter,
 		List<String> projection,
-		Class<T> type,
-		int limit,
-		Map<String, AttributeValue> last
-	) { // {{{
-		log.debug (
-			String.join(', ',
-				'Executing paged scan on table {}',
-				'with filter: {}',
-				'projection: {}',
-				'limit: {}',
-				'last: {}'
-			),
-			table,
-			filter,
-			projection,
-			limit,
-			last
-		)
-
+		Integer limit,
+		Map<String, AttributeValue> last,
+		Integer segment,
+		Integer totalSegments
+	) {
 		def scanBuilder = ScanRequest.builder()
 			.tableName(table)
 
@@ -1420,13 +1402,38 @@ class DynamoDb {
 		if ( !allAttributeNames.isEmpty() )
 			scanBuilder.expressionAttributeNames(allAttributeNames)
 
-		if ( limit > 0 )
+		if (limit != null && limit > 0)
 			scanBuilder.limit(limit)
-
-		if ( last )
+		if (last)
 			scanBuilder.exclusiveStartKey(last)
+		if (segment != null && totalSegments != null)
+			scanBuilder.segment(segment).totalSegments(totalSegments)
 
-		ScanRequest request = scanBuilder.build()
+		return scanBuilder.build()
+	}
+
+	<T extends Storable<AttributeValue,Object>> PagedResult<T> scan (
+		String table,
+		DynamoFilter filter,
+		List<String> projection,
+		Class<T> type,
+		int limit,
+		Map<String, AttributeValue> last
+	) {
+		return scan(table, filter, projection, type, limit, last, null, null)
+	}
+
+	<T extends Storable<AttributeValue,Object>> PagedResult<T> scan (
+		String table,
+		DynamoFilter filter,
+		List<String> projection,
+		Class<T> type,
+		int limit,
+		Map<String, AttributeValue> last,
+		Integer segment,
+		Integer totalSegments
+	) { // {{{
+		def request = scanRequest(table, filter, projection, limit, last, segment, totalSegments)
 		log.debug("Executing scan request: {}", request)
 
 		def response = client.scan(request)
@@ -1472,35 +1479,7 @@ class DynamoDb {
 			totalSegments
 		)
 
-		def scanBuilder = ScanRequest.builder()
-			.tableName(table)
-
-		Map<String, String> allAttributeNames = [:]
-		if ( filter ) {
-			allAttributeNames.putAll(filter.expressionNames)
-			scanBuilder
-				.filterExpression(filter.expression)
-				.expressionAttributeValues(filter.expressionValues)
-		}
-
-		if ( projection ) {
-			Tuple2<String, Map<String, String>> projectionTuple = projectionExpression(projection)
-			allAttributeNames.putAll(projectionTuple.V2)
-			scanBuilder.projectionExpression(projectionTuple.V1)
-		}
-
-		if ( !allAttributeNames.isEmpty() )
-			scanBuilder.expressionAttributeNames(allAttributeNames)
-
-		if ( limit )
-			scanBuilder.limit(limit)
-
-		if (segment != null && totalSegments != null)
-			scanBuilder
-			.segment(segment)
-			.totalSegments(totalSegments)
-
-		ScanRequest request = scanBuilder.build()
+		def request = scanRequest(table, filter, projection, limit, null, segment, totalSegments)
 
 		def result = []
 		ScanIterable scanResponses = client.scanPaginator(request)
@@ -1552,14 +1531,17 @@ class DynamoDb {
 		List<T> results = []
 		Map<String, AttributeValue> lastEvaluatedKey = [:]
 		do {
-			int currentLimit = takeResults - results.size()
+			int remaining = takeResults - results.size()
+			int currentLimit = limit != null && limit > 0 ? Math.min(limit, remaining) : remaining
 			PagedResult<T> paged = scan (
 				table,
 				filter,
 				projection,
 				type,
 				currentLimit,
-				lastEvaluatedKey
+				lastEvaluatedKey,
+				segment,
+				totalSegments
 			)
 			results.addAll(paged.items)
 			lastEvaluatedKey = paged.last

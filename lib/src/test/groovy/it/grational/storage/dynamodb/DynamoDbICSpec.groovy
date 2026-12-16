@@ -1431,9 +1431,6 @@ class DynamoDbICSpec extends Specification {
 			dynamo.dropTable(table)
 	} // }}}
 
-	@Ignore
-	// Both these options are ignored in the local version of DynamoDB
-	// see: https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.UsageNotes.html
 	def "Should perform parallel and limited scan operations"() { // {{{
 		given:
 			String table = 'test_less_common_scan'
@@ -1494,14 +1491,32 @@ class DynamoDbICSpec extends Specification {
 			combinedFiltered.every { it.enabled }
 			combinedFiltered.size() == items.count { it.enabled }
 
-		when: 'scanning with a limit'
-			List<TestItem> limitedResults = dynamo
-				.scan(table, TestItem)
-				.limit(2)
-				.list()
+		when: 'limit bounds a page, while list follows all pages'
+			def scan = dynamo.scan(table, TestItem).limit(2)
+			def firstPage = scan.paged(2)
+			def allPages = scan.list()
+			def firstTwo = scan.take(2).list()
 
-		then: 'only the specified number of items should be returned'
-			limitedResults.size() <= 2
+		then:
+			firstPage.count == 2
+			firstPage.more
+			allPages*.id.sort() == items*.id.sort()
+			firstTwo.size() == 2
+			firstTwo*.id.every { it in items*.id }
+
+		and: 'manual and automatic pagination stay within each selected segment'
+			[segment0Results, segment1Results].eachWithIndex { segment, index ->
+				def part = dynamo.scan(table, TestItem).segment(index, 2)
+				assert part.take(items.size()).list()*.id.sort() == segment*.id.sort()
+				def ids = []
+				def last = null
+				do {
+					def page = part.paged(3, last)
+					ids.addAll(page.items*.id)
+					last = page.last
+				} while (last)
+				assert ids.sort() == segment*.id.sort()
+			}
 
 		cleanup:
 			dynamo.dropTable(table)
