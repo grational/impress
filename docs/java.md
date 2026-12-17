@@ -1,5 +1,32 @@
 # Java Guide
 
+## Java in Impress 2.0.0
+
+| What the application needs | How to express it |
+| --- | --- |
+| Dynamic fields | `DynamoMap row = db.getItem(table, key).get();` |
+| A known Java class | `User user = db.getItem(table, key, User.class).get();` |
+| A typed view of an existing request | `GetItemBuilder<User> view = request.returning(User.class);` |
+| Fields shared by multiple databases | Implement `Storable` and return the supplied mapper after populating it. |
+| DynamoDB-specific mapping | Implement `DynamoStorable`. Use `DynamoDbMapper` in the model and `DynamoMapper` for update operations. |
+
+Reads that omit the class now declare `DynamoMap` as the result type.
+This includes the direct read and list helpers. Recompile callers that
+previously selected a different type by assignment or an explicit type
+argument. Pass that class at the call site. The old builder constructors
+without a result class remain available for binary compatibility and are
+deprecated because Java cannot infer the actual result type there.
+
+`returning` and `as` return a separate builder. Keep the returned value.
+Code that ignored the return value previously changed the original builder.
+Other configuration methods such as `fields` still modify their receiver.
+The concrete mapper now returns `DynamoMapper` from its fluent interface
+methods. Subclasses overriding those methods need a compatible return type.
+
+For versioned models, initialize new items at zero. Review
+[write conditions](features.md#optimistic-locking), [dynamic data types](features.md#dynamic-data)
+and [bulk deletion conflicts](features.md#deleting-items) before upgrading.
+
 ## Portable domain objects
 
 Implement `Storable` to let the caller choose the storage format. The type
@@ -80,6 +107,17 @@ DynamoDbClient client = DynamoDbClient.builder()
 	.build();
 
 DynamoDb dynamo = new DynamoDb(client);
+```
+
+An application that supplies a client owns its lifetime. Closing the wrapper
+leaves this client open. The no-argument constructor creates a client that
+the wrapper will close. A short-lived Java program can use try-with-resources
+to release that client when the block ends.
+
+```java
+try (DynamoDb db = new DynamoDb()) {
+	DynamoMap row = db.getItem("users", KeyFilter.of("id", "user-1")).get();
+}
 ```
 
 ## Java POJO
@@ -170,6 +208,12 @@ numeric setter types. For a nested property or a collection such as
 can reconstruct each child. Raw collections carry no element type. A custom
 map constructor receives the original maps and lists and owns their conversion.
 
+For JavaBeans and records, declared numeric element types such as
+`List<Integer>` are converted element by element. An out-of-range or
+fractional value for an integer field raises `IllegalArgumentException`
+with the field name. A record with a single `Map` component receives
+the value of that component in its canonical constructor.
+
 The table schema owns key identity. For normal `DynamoStorable` objects, do not
 mark keys in `impress(...)`; Impress can inspect the DynamoDB table schema when
 it needs to extract keys for update, delete, and refresh operations.
@@ -255,6 +299,16 @@ dynamo.putItem("users", user);
 
 ## Java-Friendly Mapper Chaining
 
+Start a partial update with the concrete mapper. A variable declared as
+`DynamoDbMapper` only exposes the mapping interface.
+
+```java
+dynamo.updateItem("users", new DynamoMapper()
+	.with("id", "user-1")
+	.with("loginCount", 4)
+	.remove("obsolete"));
+```
+
 `DynamoDbMapper` returns `DynamoDbMapper` from its fluent methods, so Java
 chains do not collapse back to the generic `DbMapper` type.
 
@@ -331,6 +385,24 @@ In the second example, Impress can inspect the `users` table schema and mark the
 key fields internally.
 
 ## Get, Query, And Scan
+
+Use a typed copy when two callers share the same selection. Both reads
+below request the same fields and consistency. Each call to `get()` makes
+its own request, so concurrent writes can produce different results.
+
+```java
+GetItemBuilder<DynamoMap> request = dynamo
+	.getItem("users", KeyFilter.of("id", "user-1"))
+	.fields("id", "email")
+	.consistent();
+GetItemBuilder<User> view = request.returning(User.class);
+User projected = view.get();
+DynamoMap row = request.get();
+```
+
+Use projected results for reading. A full replacement with `putItem`
+can erase attributes omitted by the projection. Use a partial update
+for an edit based on a subset of fields.
 
 Pass the result class directly so Java can infer the type of the builder.
 

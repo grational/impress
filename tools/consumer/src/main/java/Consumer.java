@@ -4,6 +4,9 @@ import it.grational.storage.Storable;
 import it.grational.storage.dynamodb.DynamoDb;
 import it.grational.storage.dynamodb.DynamoDbMapper;
 import it.grational.storage.dynamodb.DynamoMapper;
+import it.grational.storage.dynamodb.DynamoMap;
+import it.grational.storage.dynamodb.GetItemBuilder;
+import it.grational.storage.dynamodb.KeyFilter;
 import it.grational.storage.dynamodb.DynamoStorable;
 import it.grational.storage.dynamodb.Transaction;
 import java.lang.reflect.Proxy;
@@ -12,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
+import software.amazon.awssdk.services.dynamodb.model.GetItemResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse;
 
@@ -44,13 +48,26 @@ public final class Consumer implements DynamoStorable {
 		DynamoDbClient client = (DynamoDbClient) Proxy.newProxyInstance(
 			Consumer.class.getClassLoader(), new Class<?>[] { DynamoDbClient.class },
 			(proxy, method, parameters) -> {
+				if (method.getName().equals("getItem"))
+					return GetItemResponse.builder().item(mapped).build();
 				if (!method.getName().equals("transactWriteItems"))
 					throw new AssertionError(method);
 				writes.add((TransactWriteItemsRequest) parameters[0]);
 				return TransactWriteItemsResponse.builder().build();
 			}
 		);
-		Transaction tx = new DynamoDb(client).transaction("replay").put("orders", new Order());
+		DynamoDb db = new DynamoDb(client);
+		GetItemBuilder<DynamoMap> read = db.getItem("orders", KeyFilter.of("id", "sample"));
+		Consumer typed = read.returning(Consumer.class).get();
+		DynamoMap original = read.get();
+		if (typed == null || !"sample".equals(original.get("id")))
+			throw new AssertionError("Java builder changed its original result type");
+
+		DynamoMapper changes = new DynamoMapper().with("amount", 90).remove("obsolete");
+		if (!changes.updateExpression().contains("REMOVE"))
+			throw new AssertionError("Java mapper chain lost the removal");
+
+		Transaction tx = db.transaction("replay").put("orders", new Order());
 		tx.commit();
 		tx.commit();
 		if (writes.size() != 2 || writes.get(0) != writes.get(1))

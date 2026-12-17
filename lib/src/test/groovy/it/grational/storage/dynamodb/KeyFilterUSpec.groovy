@@ -294,7 +294,7 @@ class KeyFilterUSpec extends Specification {
 			[ a: fromS('a'), b: fromS('b') ]     || new KeyFilter(b: fromS('b'))
 			[ a: fromS('a'), one: fromN('1') ]   || new KeyFilter(one: fromN('1'))
 			[ one: fromN('1'), b: fromS('b') ]   || new KeyFilter(b: fromS('b'))
-			[ one: fromN('1'), two: fromN('2') ] || new KeyFilter(two: fromN('1'))
+			[ one: fromN('1'), two: fromN('2') ] || new KeyFilter(two: fromN('2'))
 			[ a: fromS('a'), bin: fromB(sdkBytes) ] || new KeyFilter(bin: fromB(sdkBytes))
 			[ bin: fromB(sdkBytes), a: fromS('a') ] || new KeyFilter(a: fromS('a'))
 			[ bin1: fromB(sdkBytes), bin2: fromB(sdkBytes) ] || new KeyFilter(bin2: fromB(sdkBytes))

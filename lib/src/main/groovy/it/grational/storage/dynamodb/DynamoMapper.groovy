@@ -3,6 +3,7 @@ package it.grational.storage.dynamodb
 // imports {{{
 import groovy.transform.ToString
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import it.grational.storage.DbMapper
 import it.grational.storage.Storable
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
@@ -31,7 +32,7 @@ class DynamoMapper implements DynamoDbMapper {
 
 	// DbMapper implementation {{{
 	@Override
-	DynamoDbMapper with (
+	DynamoMapper with (
 		String k,
 		String s
 	) {
@@ -40,7 +41,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper with (
+	DynamoMapper with (
 		String k,
 		Number n
 	) {
@@ -49,7 +50,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper with (
+	DynamoMapper with (
 		String k,
 		boolean b
 	) {
@@ -58,7 +59,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper with (
+	DynamoMapper with (
 		String k,
 		DbMapper<AttributeValue,Object> dm,
 		boolean version
@@ -69,7 +70,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper with (
+	DynamoMapper with (
 		String k,
 		String... ls
 	) {
@@ -81,7 +82,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper with (
+	DynamoMapper with (
 		String k,
 		Number... ln
 	) {
@@ -93,7 +94,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper with (
+	DynamoMapper with (
 		String k,
 		boolean versioned,
 		Storable... ls
@@ -102,7 +103,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper with (
+	DynamoMapper with (
 		String k,
 		boolean versioned,
 		DbMapper<AttributeValue,Object>... ldm
@@ -111,7 +112,22 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper withItems (
+	DynamoMapper with(String key, DbMapper<AttributeValue, Object> mapper) {
+		return with(key, mapper, true)
+	}
+
+	@Override
+	DynamoMapper withItems(String key, Iterable<? extends Storable> items) {
+		return withItems(key, true, items)
+	}
+
+	@Override
+	DynamoMapper withMappers(String key, Collection<? extends DbMapper<AttributeValue, Object>> mappers) {
+		return withMappers(key, true, mappers)
+	}
+
+	@Override
+	DynamoMapper withItems (
 		String k,
 		boolean versioned,
 		Iterable<? extends Storable> ast
@@ -125,7 +141,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper withItem (
+	DynamoMapper withItem (
 		String k,
 		Storable item
 	) {
@@ -133,7 +149,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper withItem (
+	DynamoMapper withItem (
 		String k,
 		Storable item,
 		boolean versioned
@@ -143,7 +159,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper withMappers (
+	DynamoMapper withMappers (
 		String k,
 		boolean versioned,
 		Collection<? extends DbMapper<AttributeValue, Object>> adm
@@ -151,7 +167,7 @@ class DynamoMapper implements DynamoDbMapper {
 		return commonWithCollection(k, versioned, adm)
 	}
 
-	private DynamoDbMapper commonWithCollection (
+	private DynamoMapper commonWithCollection (
 		String k,
 		boolean versioned,
 		Collection<? extends DbMapper<AttributeValue, Object>> coll
@@ -171,7 +187,7 @@ class DynamoMapper implements DynamoDbMapper {
 	}
 
 	@Override
-	DynamoDbMapper withVersion(String key, Number value, boolean versioned) {
+	DynamoMapper withVersion(String key, Number value, boolean versioned) {
 		return with(key, value, versioned ? VERSION : STANDARD)
 	}
 
@@ -233,11 +249,13 @@ class DynamoMapper implements DynamoDbMapper {
 		return fromN(current.add(BigInteger.ONE).toString())
 	} // }}}
 
-	DynamoDbMapper with ( // {{{
+	DynamoMapper with ( // {{{
 		String k,
 		String s,
 		FieldType t
 	) {
+		if (s == null && t == VERSION)
+			throw new IllegalArgumentException("Missing revision for $k")
 		if (s == null) return this
 
 		switch(t) {
@@ -253,11 +271,13 @@ class DynamoMapper implements DynamoDbMapper {
 		return this
 	} // }}}
 
-	DynamoDbMapper with ( // {{{
+	DynamoMapper with ( // {{{
 		String k,
 		Number n,
 		FieldType t
 	) {
+		if (n == null && t == VERSION)
+			throw new IllegalArgumentException("Missing revision for $k")
 		if (n == null) return this
 
 		switch(t) {
@@ -287,12 +307,19 @@ class DynamoMapper implements DynamoDbMapper {
 		return with(k, st.impress(dm, versioned), versioned)
 	} // }}}
 
-	DynamoDbMapper withNull(String k) { // {{{
+	@PackageScope
+	void withAttribute(String key, AttributeValue value, FieldType type) {
+		map[key] = value
+		if (type == PARTITION_KEY) markAsPartitionKey(key)
+		if (type == SORT_KEY) markAsSortKey(key)
+	}
+
+	DynamoMapper withNull(String k) { // {{{
 		map[k] = AttributeValue.builder().nul(true).build()
 		return this
 	} // }}}
 
-	DynamoDbMapper remove ( // {{{
+	DynamoMapper remove ( // {{{
 		String... attributeNames
 	) {
 		attributeNames.each { String name ->
@@ -304,12 +331,16 @@ class DynamoMapper implements DynamoDbMapper {
 	} // }}}
 
 	String versionCondition(boolean current = true) { // {{{
-		String.join(" ",
-			"attribute_not_exists(${versionName()})",
-			'OR',
-			"${versionName()} = ${versionValue(current)}"
-		)
+		String check = versionName() + ' = ' + versionValue(current)
+		return new BigDecimal(vf.V2.n()).signum() == 0
+			? "attribute_not_exists(${versionName()}) OR $check" as String
+			: check
 	} // }}}
+
+	@PackageScope
+	DynamoFilter versionGuard() {
+		return new DynamoFilter(versionCondition(), versionNames(), versionValues())
+	}
 
 	private String versionName() { // {{{
 		"#${safe(vf.V1)}"
@@ -333,74 +364,56 @@ class DynamoMapper implements DynamoDbMapper {
 			: [:]
 	} // }}}
 
-	String updateExpression() { // {{{
+	String updateExpression() {
+		return renderUpdate(new ExpressionBindings())
+	}
+
+	/** Resolve a condition first so an update can never overwrite its bindings. */
+	@PackageScope
+	String renderUpdate(ExpressionBindings bindings, boolean advance = false, boolean literal = false) {
+		Map<String, AttributeValue> fields = new LinkedHashMap<>(map)
+		if (advance && hasVersion())
+			fields[vf.V1] = increment(vf.V2)
+
 		List<String> clauses = []
-		
-		if (!map.isEmpty()) {
-			clauses.add("SET ${setList().join(', ')}" as String)
-		}
-		
-		if (!removeAttributes.isEmpty()) {
-			clauses.add("REMOVE ${removeList().join(', ')}" as String)
-		}
-		
-		return clauses.join(' ')
-	} // }}}
-
-	private List<String> setList() { // {{{
-		map.collect { k, v ->
-			"${pathFor(k)} = :${safe(k)}" as String
-		}
-	} // }}}
-
-	private List<String> removeList() { // {{{
-		removeAttributes.collect { k ->
-			pathFor(k)
-		}
-	} // }}}
-
-	private String pathFor(String k) { // {{{
-		splitPath(k).collect { "#${safe(it)}" }.join('.')
-	} // }}}
-
-	Map<String,String> expressionNames ( // {{{
-		Map<String,String> others = [:]
-	) {
-		Map<String,String> result = [:]
-		result.putAll(others)
-
-		(map.keySet() + removeAttributes).each { String k ->
-			splitPath(k).each { String part ->
-				result["#${safe(part)}" as String] = unescape(part)
+		if (fields) {
+			List<String> assignments = fields.collect { String field, AttributeValue value ->
+				String path = literal || (hasVersion() && field == vf.V1)
+					? bindings.name('#' + safe(field), field)
+					: bindings.path(field)
+				path + ' = ' + bindings.value(':' + safe(field), value)
 			}
+			clauses.add('SET ' + assignments.join(', '))
 		}
+		if (removeAttributes)
+			clauses.add('REMOVE ' + removeAttributes.collect { String name -> bindings.path(name) }.join(', '))
+		return clauses.join(' ')
+	}
 
-		return result
-	} // }}}
+	Map<String, String> expressionNames(Map<String, String> others = [:]) {
+		def bindings = new ExpressionBindings()
+		renderUpdate(bindings)
+		return merge(others, bindings.names)
+	}
 
-	Map<String,AttributeValue> expressionValues ( // {{{
-		Map<String,AttributeValue> others = [:]
-	) {
-		map.collectEntries(others) { String k, AttributeValue v ->
-			[ (":${safe(k)}" as String): v ]
-		} as Map<String,AttributeValue>
-	} // }}}
+	Map<String, AttributeValue> expressionValues(Map<String, AttributeValue> others = [:]) {
+		def bindings = new ExpressionBindings()
+		renderUpdate(bindings)
+		return merge(others, bindings.values)
+	}
 
-	private List<String> splitPath(String path) { // {{{
-		// Split on unescaped dots (dots not preceded by backslash)
-		// Use negative lookbehind to match dots not preceded by backslash
-		path.split(/(?<!\\)\./) as List<String>
-	} // }}}
+	// Standalone callers already have the expression, so renaming here would invalidate it.
+	private static <V> Map<String, V> merge(Map<String, V> existing, Map<String, V> added) {
+		added.each { String ref, V value ->
+			if (existing.containsKey(ref) && existing[ref] != value)
+				throw new IllegalArgumentException("Conflicting expression reference $ref")
+		}
+		return existing + added
+	}
 
-	private String unescape(String s) { // {{{
-		// Remove backslash before dots
-		s.replaceAll(/\\\./, '.')
-	} // }}}
-
-	private String safe(String name) { // {{{
-		// First unescape, then remove non-alphanumeric characters
-		unescape(name).replaceAll(/[^a-zA-Z0-9_]/,'')
-	} // }}}
+	private static String safe(String name) {
+		return NestedPathProcessor.sanitize(name) ?: '_'
+	}
 
 	DbMapper<AttributeValue,Object> markAsKey ( // {{{
 		KeySchemaElement kse
@@ -469,9 +482,13 @@ class DynamoMapper implements DynamoDbMapper {
 					[ k, fromAttribute(v) ]
 				}
 			case Type.SS:
-				return av.ss() as ArrayList
+				return new LinkedHashSet<>(av.ss())
 			case Type.NS:
-				return av.ns()*.asType(BigDecimal)
+				return new LinkedHashSet<>(av.ns()*.asType(BigDecimal))
+			case Type.B:
+				return av.b()
+			case Type.BS:
+				return new LinkedHashSet<>(av.bs())
 			default:
 				throw new IllegalArgumentException (
 					"Unsupported Attribute: ${av.type()}"

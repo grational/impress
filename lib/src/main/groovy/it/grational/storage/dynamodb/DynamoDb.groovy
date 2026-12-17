@@ -10,30 +10,37 @@ import groovy.transform.PackageScope
 import groovy.transform.TypeChecked
 import groovy.transform.TypeCheckingMode
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
-import software.amazon.awssdk.services.dynamodb.DynamoDbClientBuilder
 import software.amazon.awssdk.services.dynamodb.model.*
 import software.amazon.awssdk.services.dynamodb.paginators.ScanIterable
-import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.*
 // local
 import it.grational.storage.Storable
 // }}}
 
 @Slf4j
 @CompileStatic
-class DynamoDb {
+class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 	// fields {{{
 	private final DynamoDbClient client
+	private final boolean ownsClient
 	private final static Integer maxTransactions = 25
 	private static final boolean supportsRecords = Class.getMethods().any { it.name == 'isRecord' }
 	// }}}
 
 	DynamoDb(DynamoDbClient client) { // {{{
 		this.client = client
+		this.ownsClient = false
 	} // }}}
 
 	DynamoDb() { // {{{
 		this.client = DynamoDbClient.builder().build()
+		this.ownsClient = true
 	} // }}}
+
+	@Override
+	void close() {
+		if (ownsClient)
+			client.close()
+	}
 
 	Transaction transaction(String token = UUID.randomUUID().toString()) {
 		new Transaction(client, token)
@@ -56,69 +63,17 @@ class DynamoDb {
 		List<? extends Storable> storables,
 		boolean versioned = true
 	) { // {{{
-		List<DynamoMapper> mappers = storables
-		.collect { Storable storable ->
-			storable.impress (
-				new DynamoMapper(),
-				versioned
-			) as DynamoMapper
+		List<TransactWriteItem> puts = storables.collect { Storable item ->
+			TransactionItems.put(table, item, versioned)
 		}
-
-		batchPut (
-			table,
-			mappers
-		)
-	} // }}}
-
-	private void batchPut (
-		String table,
-		List<DynamoMapper> mappers
-	) { // {{{
-		mappers.collate(maxTransactions)
-		.each { List<DynamoMapper> batch ->
-
-			List<TransactWriteItem> transactItems = batch
-			.collect { DynamoMapper mapper ->
-
-				def putBuilder = Put.builder()
-					.tableName(table)
-
-				if ( mapper.hasVersion() ) {
-					putBuilder.conditionExpression (
-						mapper.versionCondition()
-					)
-					.expressionAttributeNames (
-						mapper.versionNames()
-					)
-					.expressionAttributeValues (
-						mapper.versionValues()
-					)
-					mapper.incrementVersion()
-				}
-
-				TransactWriteItem.builder().put (
-					putBuilder.item (
-						mapper.storer(false)
-					).build()
-				).build()
-			}
-
-			if ( transactItems.isEmpty() )
-				return
-
-			log.debug (
-				"Executing transaction with {} items",
-				transactItems.size()
-			)
-
-			client.transactWriteItems (
-				TransactWriteItemsRequest.builder()
-					.transactItems(transactItems)
-					.build()
-			)
+		puts.collate(maxTransactions).each { List<TransactWriteItem> batch ->
+			writeBatch(batch)
 		}
 	} // }}}
 
+	private void writeBatch(List<TransactWriteItem> items) {
+		client.transactWriteItems(TransactWriteItemsRequest.builder().transactItems(items).build())
+	}
 
 	/**
 	 * Updates an item by extracting key attributes from a Storable object
@@ -138,143 +93,77 @@ class DynamoDb {
 			versioned
 		) as DynamoMapper
 
-		updateItem (
-			table,
-			mapper
-		)
+		return applyUpdate(table, mapper, item instanceof DynamoMap)
 	} // }}}
 
-	UpdateItemResponse updateItem (
-		String table,
-		DynamoMapper mapper
-	) { // {{{
-		log.debug (
-			String.join(", ",
-				"Updating item on table {}",
-				"with mapper {}"
-			),
-			table,
-			mapper
-		)
+	UpdateItemResponse updateItem(String table, DynamoMapper mapper) {
+		return applyUpdate(table, mapper, false)
+	}
 
-		def builder = UpdateItemRequest
-			.builder()
-			.tableName(table)
-
-		if ( !mapper.hasKey() )
+	private UpdateItemResponse applyUpdate(String table, DynamoMapper mapper, boolean literal) {
+		if (!mapper.hasKey())
 			markKeys(table, mapper)
+		return writeChanges(table, mapper.key(), mapper, literal)
+	}
 
-		builder.key( mapper.key() )
-
-		if ( mapper.hasVersion() ) {
-			builder.conditionExpression (
-				mapper.versionCondition()
-			)
-			mapper.incrementVersion()
-		}
-
-		UpdateItemRequest request = builder
-			.updateExpression (
-				mapper.updateExpression()
-			)
-			.expressionAttributeNames (
-				mapper.expressionNames (
-					mapper.versionNames()
-				)
-			)
-			.expressionAttributeValues (
-				mapper.expressionValues (
-					mapper.versionValues()
-				)
-			)
-			.build()
-
-		return client.updateItem(request)
-	} // }}}
-
-	UpdateItemResponse removeAttributes (
-		String table,
-		KeyFilter key,
-		String... attributeNames
-	) { // {{{
-		log.debug (
-			String.join(", ",
-				"Removing attributes {} from item with key {}",
-				"on table {}"
-			),
-			attributeNames,
-			key,
-			table
-		)
-
-		DynamoMapper mapper = new DynamoMapper()
+	UpdateItemResponse removeAttributes(String table, KeyFilter key, String... attributeNames) {
+		def mapper = new DynamoMapper()
 		mapper.remove(attributeNames)
+		return writeChanges(table, key.exactKey(), mapper, false)
+	}
 
-		def builder = UpdateItemRequest
-			.builder()
-			.tableName(table)
-			.key(key.toMap())
-
-		UpdateItemRequest request = builder
-			.updateExpression (
-				mapper.updateExpression()
-			)
-			.expressionAttributeNames (
-				mapper.expressionNames()
-			)
-			.build()
-
-		return client.updateItem(request)
-	} // }}}
-
-
-	/**
-	 * Creates a GetItemBuilder for fluent getItem construction
-	 *
-	 * @return GetItemBuilder for building and executing getItem operations
-	 */
-	<T extends Storable> GetItemBuilder<T> getItem (
-		String table,
-		KeyFilter key,
-		Class<T> type = DynamoMap.class
+	private UpdateItemResponse writeChanges (
+		String table, Map<String, AttributeValue> key, DynamoMapper mapper, boolean literal
 	) {
-		return new GetItemBuilder (
-			this,
-			table,
-			key,
-			type
-		)
+		def bindings = new ExpressionBindings()
+		def request = UpdateItemRequest.builder().tableName(table).key(key)
+		if (mapper.hasVersion())
+			request.conditionExpression(bindings.bind(mapper.versionGuard()))
+		request.updateExpression(mapper.renderUpdate(bindings, true, literal))
+		if (bindings.names)
+			request.expressionAttributeNames(bindings.names)
+		if (bindings.values)
+			request.expressionAttributeValues(bindings.values)
+		return client.updateItem(request.build())
+	}
+
+	GetItemBuilder<DynamoMap> getItem(String table, KeyFilter key) {
+		return getItem(table, key, DynamoMap.class)
+	}
+
+	<T extends Storable> GetItemBuilder<T> getItem(String table, KeyFilter key, Class<T> type) {
+		return new GetItemBuilder<T>(this, table, key, type)
+	}
+
+	@Override
+	DynamoMap getItem(String table, KeyFilter key, List<String> fields) {
+		return getItem(table, key, fields, DynamoMap.class)
 	}
 
 	<T extends Storable> T getItem (
 		String table,
 		KeyFilter key,
 		List<String> fields,
-		Class<T> type = DynamoMap.class,
+		Class<T> type,
 		boolean consistent = false
 	) { // {{{
-		log.debug("Getting item with key: {} and projection: {}", key, fields)
-
 		def getItemRequestBuilder = GetItemRequest
 			.builder()
 			.tableName(table)
-			.key(key.toMap())
+			.key(key.exactKey())
 			.consistentRead(consistent)
 
 		if ( fields ) {
-			Tuple2<String, Map<String, String>> projection = projectionExpression(fields)
-			getItemRequestBuilder
-				.projectionExpression(projection.V1)
-				.expressionAttributeNames(projection.V2)
+			def bindings = new ExpressionBindings()
+			getItemRequestBuilder.projectionExpression(bindings.projection(fields))
+				.expressionAttributeNames(bindings.names)
 		}
 
 		def getItemRequest = getItemRequestBuilder.build()
 		def response = client.getItem(getItemRequest)
 
-		if (!response.hasItem()) {
-			log.debug("No item found for key: {}", key)
+		if (!response.hasItem())
 			return null
-		}
 
 		Map<String, AttributeValue> item = response.item()
 		Map<String, Object> builder = new DynamoMapper(item).builder()
@@ -285,7 +174,8 @@ class DynamoDb {
 		// A declared map constructor owns reconstruction. Groovy's implicit
 		// property assignment would leave typed list elements as raw maps.
 		boolean acceptsMap = type == DynamoMap || type.declaredConstructors.any {
-			it.parameterCount == 1 && it.parameterTypes[0].isInstance(data)
+			it.parameterCount == 1 && Map.isAssignableFrom(it.parameterTypes[0]) &&
+				it.parameterTypes[0].isInstance(data) && !canonicalMapConstructor(type, it.parameterTypes[0])
 		}
 		T instance = acceptsMap ? type.newInstance(data) : instantiateFallback(type, data)
 
@@ -296,6 +186,12 @@ class DynamoDb {
 	}
 
 	@TypeChecked(TypeCheckingMode.SKIP)
+	private static boolean canonicalMapConstructor(Class type, Class parameter) {
+		return supportsRecords && type.isRecord() && type.recordComponents.length == 1 &&
+			type.recordComponents[0].type == parameter
+	}
+
+	@TypeChecked(TypeCheckingMode.SKIP)
 	private <T> T instantiateFallback(Class<T> type, Map<String, Object> data) {
 		if (supportsRecords && type.isRecord()) {
 			def components = type.recordComponents
@@ -303,7 +199,7 @@ class DynamoDb {
 				components.collect { it.type } as Class[]
 			)
 			def args = components.collect {
-				convertValue(data[it.name], it.type, it.genericType)
+				convertValue(data[it.name], it.type, it.genericType, it.name)
 			}
 			return (T) constructor.newInstance(args.toArray())
 		}
@@ -320,7 +216,7 @@ class DynamoDb {
 			if ( descriptor ) {
 				descriptor.writeMethod.invoke (
 					instance,
-					convertValue(value, descriptor.propertyType, descriptor.writeMethod.genericParameterTypes[0])
+					convertValue(value, descriptor.propertyType, descriptor.writeMethod.genericParameterTypes[0], name)
 				)
 			} else if ( instance.hasProperty(name) ) {
 				instance.setProperty(name, value)
@@ -333,7 +229,8 @@ class DynamoDb {
 	private Object convertValue (
 		Object value,
 		Class target,
-		Type declared
+		Type declared,
+		String field
 	) {
 		if (value == null)
 			return target.isPrimitive() ? primitiveDefault(target) : null
@@ -341,11 +238,12 @@ class DynamoDb {
 		if (value instanceof Map && concreteStorable(target))
 			return instantiate(target, value)
 
-		if (value instanceof List && declared instanceof ParameterizedType &&
+		if (value instanceof Collection && declared instanceof ParameterizedType &&
 			Iterable.isAssignableFrom(target)) {
 			Type element = declared.actualTypeArguments[0]
-			if (element instanceof Class && concreteStorable(element)) {
-				def items = value.collect { it == null ? null : instantiate(element, it) }
+			Type raw = element instanceof ParameterizedType ? element.rawType : element
+			if (raw instanceof Class) {
+				def items = value.collect { convertValue(it, raw, element, field) }
 				return Set.isAssignableFrom(target) ? new LinkedHashSet(items) : items
 			}
 		}
@@ -355,7 +253,7 @@ class DynamoDb {
 			return value
 
 		if (Number.isAssignableFrom(wrapped) && value instanceof Number)
-			return convertNumber(value as Number, wrapped)
+			return convertNumber(value as Number, wrapped, field)
 
 		if (wrapped == String)
 			return value.toString()
@@ -373,29 +271,22 @@ class DynamoDb {
 		return Storable.isAssignableFrom(type) && !Modifier.isAbstract(type.modifiers)
 	}
 
-	private Object convertNumber (
-		Number value,
-		Class target
-	) {
-		switch (target) {
-			case Byte:
-				return value.byteValue()
-			case Short:
-				return value.shortValue()
-			case Integer:
-				return value.intValue()
-			case Long:
-				return value.longValue()
-			case Float:
-				return value.floatValue()
-			case Double:
-				return value.doubleValue()
-			case BigInteger:
-				return value.toBigInteger()
-			case BigDecimal:
-				return value as BigDecimal
-			default:
-				return value
+	private static Object convertNumber(Number value, Class target, String field) {
+		BigDecimal decimal = new BigDecimal(value.toString())
+		try {
+			switch (target) {
+				case Byte: return decimal.byteValueExact()
+				case Short: return decimal.shortValueExact()
+				case Integer: return decimal.intValueExact()
+				case Long: return decimal.longValueExact()
+				case BigInteger: return decimal.toBigIntegerExact()
+				case BigDecimal: return decimal
+				case Float: return decimal.floatValue()
+				case Double: return decimal.doubleValue()
+				default: return value
+			}
+		} catch (ArithmeticException error) {
+			throw new IllegalArgumentException("Field $field cannot be represented as ${target.simpleName}", error)
 		}
 	}
 
@@ -448,97 +339,42 @@ class DynamoDb {
 		}
 	}
 
-	/**
-	 * Gets an item by extracting key attributes from a sample object
-	 *
-	 * @param table The table name
-	 * @param sampleItem The sample object containing key values (keys will be auto-extracted)
-	 * @param type The class to deserialize the result into
-	 * @return The item if found, null otherwise
-	 */
-	<T extends Storable> T refreshItem (
-		String table,
-		Storable item,
-		List<String> fields = null,
-		Class<T> type = DynamoMap.class
-	) { // {{{
-		Map<String, AttributeValue> key = extractKey (
-			table,
-			item
-		)
-
-		log.debug (
-			"Getting item with auto-extracted keys: {}",
-			key
-		)
-
-		def getBuilder = GetItemRequest
-			.builder()
-			.tableName(table)
-			.key(key)
-
-		if ( fields ) {
-			Tuple2<String, Map<String, String>> projection = projectionExpression(fields)
-			getBuilder
-				.projectionExpression(projection.V1)
-				.expressionAttributeNames(projection.V2)
-		}
-
-		def response = client.getItem(getBuilder.build())
-
-		if (!response.hasItem()) {
-			log.debug("No item found for auto-extracted keys: {}", key)
-			return null
-		}
-
-		Map<String, AttributeValue> fresh = response.item()
-		Map<String, Object> builder = new DynamoMapper(fresh).builder()
-		return instantiate(type, builder)
-	} // }}}
-
-	/**
-	 * Creates a QueryBuilder for fluent query construction
-	 *
-	 * @return QueryBuilder for building and executing queries
-	 */
-	<T extends Storable> QueryBuilder<T> query (
-		String table,
-		KeyFilter key,
-		Class<T> type = DynamoMap.class
-	) {
-		return new QueryBuilder (
-			this,
-			table,
-			key,
-			type
-		)
+	@Override
+	DynamoMap refreshItem(String table, Storable item) {
+		return refreshItem(table, item, null, DynamoMap.class)
 	}
 
-	<T extends Storable> QueryBuilder<T> query (
-		String table,
-		String index,
-		KeyFilter key,
-		Class<T> type = DynamoMap.class
-	) {
-		return new QueryBuilder (
-			this,
-			table,
-			index,
-			key,
-			type
-		)
+	@Override
+	DynamoMap refreshItem(String table, Storable item, List<String> fields) {
+		return refreshItem(table, item, fields, DynamoMap.class)
 	}
 
-	/**
-	 * Creates a ScanBuilder for fluent scan construction
-	 *
-	 * @return ScanBuilder for building and executing scans
-	 */
-	<T extends Storable> ScanBuilder<T> scan (
-		String table,
-		Class<T> type = DynamoMap.class
-	) {
-		return new ScanBuilder(this, table, type)
+	<T extends Storable> T refreshItem(String table, Storable item, List<String> fields, Class<T> type) {
+		return getItem(table, KeyFilter.of(extractKey(table, item)), fields, type)
+	}
+
+	QueryBuilder<DynamoMap> query(String table, KeyFilter key) {
+		return query(table, key, DynamoMap.class)
+	}
+
+	<T extends Storable> QueryBuilder<T> query(String table, KeyFilter key, Class<T> type) {
+		return new QueryBuilder<T>(this, table, key, type)
+	}
+
+	QueryBuilder<DynamoMap> query(String table, String index, KeyFilter key) {
+		return query(table, index, key, DynamoMap.class)
+	}
+
+	<T extends Storable> QueryBuilder<T> query(String table, String index, KeyFilter key, Class<T> type) {
+		return new QueryBuilder<T>(this, table, index, key, type)
+	}
+
+	ScanBuilder<DynamoMap> scan(String table) {
+		return scan(table, DynamoMap.class)
+	}
+
+	<T extends Storable> ScanBuilder<T> scan(String table, Class<T> type) {
+		return new ScanBuilder<T>(this, table, type)
 	}
 
 	private static <T> List<T> collectPages (
@@ -584,25 +420,46 @@ class DynamoDb {
 		}
 	}
 
-	<T extends Storable> List<T> queryAll (
+	List<DynamoMap> queryAll (
 		String table,
 		String index = null,
 		KeyFilter key,
 		DynamoFilter filter = null,
-		List<String> fields = [],
-		Class<T> type = DynamoMap.class,
+		List<String> fields = []
+	) {
+		return queryAll(table, index, key, filter, fields, DynamoMap.class, true)
+	}
+
+	<T extends Storable> List<T> queryAll (
+		String table,
+		String index,
+		KeyFilter key,
+		DynamoFilter filter,
+		List<String> fields,
+		Class<T> type,
 		boolean forward = true
 	) { // {{{
 		return queryPages(table, index, key, filter, fields, type, forward, null, null)
 	} // }}}
 
-	<T extends Storable> List<T> queryWithTake (
+	List<DynamoMap> queryWithTake (
 		String table,
 		String index = null,
 		KeyFilter key,
 		DynamoFilter filter = null,
 		List<String> fields = [],
-		Class<T> type = DynamoMap.class,
+		Integer size
+	) {
+		return queryWithTake(table, index, key, filter, fields, DynamoMap.class, true, size)
+	}
+
+	<T extends Storable> List<T> queryWithTake (
+		String table,
+		String index,
+		KeyFilter key,
+		DynamoFilter filter,
+		List<String> fields,
+		Class<T> type,
 		boolean forward = true,
 		Integer size
 	) { // {{{
@@ -620,67 +477,8 @@ class DynamoDb {
 		Map<String, AttributeValue> last,
 		boolean forward
 	) { // {{{
-		log.debug (
-			String.join(", ",
-				"Executing query on table {}",
-				"index: {}",
-				"key: {}",
-				"filter: {}",
-				"projection: {}",
-				"limit: {}",
-				"last: {}",
-				"forward: {}"
-			),
-			table,
-			index,
-			key,
-			filter,
-			fields,
-			limit,
-			last,
-			forward
-		)
-
-		def queryBuilder = QueryRequest
-			.builder()
-			.tableName(table)
-			.scanIndexForward(forward)
-
-		if ( index )
-			queryBuilder.indexName(index)
-
-		Map<String, String> allAttributeNames = filter
-			? ( key.conditionNames() + filter.expressionNames )
-			: key.conditionNames()
-
-		if ( fields ) {
-			Tuple2<String, Map<String, String>> projection = projectionExpression(fields)
-			allAttributeNames.putAll(projection.V2)
-			queryBuilder.projectionExpression(projection.V1)
-		}
-
-		queryBuilder
-			.keyConditionExpression(key.condition())
-			.expressionAttributeNames(allAttributeNames)
-			.expressionAttributeValues ( filter
-				? ( key.conditionValues() + filter.expressionValues )
-				: key.conditionValues()
-			)
-
-		if ( filter )
-			queryBuilder.filterExpression(filter.expression)
-
-		if ( limit > 0 )
-			queryBuilder.limit(limit)
-
-		if ( last )
-			queryBuilder.exclusiveStartKey(last)
-
-		def request = queryBuilder.build()
-		log.debug("Executing query request: {}", request)
-
+		def request = queryRequest(table, index, key, filter, fields, limit, last, forward)
 		def response = client.query(request)
-
 		log.debug("Found {} items", response.count())
 
 		List<T> items = response.items().collect { item ->
@@ -694,15 +492,33 @@ class DynamoDb {
 		)
 	} // }}}
 
+	private QueryRequest queryRequest (
+		String table, String index, KeyFilter key, DynamoFilter filter, List<String> fields,
+		int limit, Map<String, AttributeValue> last, boolean forward, boolean literal = false
+	) {
+		def bindings = new ExpressionBindings()
+		def request = QueryRequest.builder().tableName(table).scanIndexForward(forward)
+			.keyConditionExpression(bindings.bind(key.asFilter()))
+		if (index)
+			request.indexName(index)
+		if (filter)
+			request.filterExpression(bindings.bind(filter))
+		if (fields)
+			request.projectionExpression(bindings.projection(fields, literal))
+		if (limit > 0)
+			request.limit(limit)
+		if (last)
+			request.exclusiveStartKey(last)
+		return request.expressionAttributeNames(bindings.names).expressionAttributeValues(bindings.values).build()
+	}
+
 	DeleteItemResponse deleteItem (
 		String table,
 		KeyFilter key
 	) { // {{{
-		log.debug("Deleting item with key: {}", key)
-
 		def request = DeleteItemRequest.builder()
 			.tableName(table)
-			.key(key.toMap())
+			.key(key.exactKey())
 			.build()
 
 		return client.deleteItem(request)
@@ -722,11 +538,6 @@ class DynamoDb {
 		Map<String, AttributeValue> key = extractKey (
 			table,
 			item
-		)
-
-		log.debug (
-			"Deleting item with auto-extracted keys: {}",
-			key
 		)
 
 		def request = DeleteItemRequest.builder()
@@ -1041,169 +852,45 @@ class DynamoDb {
 				.build()
 			)
 			log.info "Table deleted: ${table}"
-		} catch (Exception e) {
-			log.error (
-				"Error deleting table ${table}: ${e.message}"
-			)
+		} catch (ResourceNotFoundException ignored) {
+			log.debug('Table {} already absent', table)
 		}
 	} // }}}
 
-	/**
-	 * Deletes multiple items based on query results
-	 *
-	 * @param table The name of the table to delete items from
-	 * @param key The key condition to identify items to delete
-	 * @param filter Optional filter to further restrict which items are deleted
-	 * @return The number of items deleted
-	 */
-	int deleteItems (
-		String table,
-		KeyFilter key,
-		DynamoFilter filter = null
-	) { // {{{
-		deleteItems(table, null, key, filter)
-	} // }}}
+	int deleteItems(String table, KeyFilter key, DynamoFilter filter = null) {
+		return deleteItems(table, null, key, filter)
+	}
 
-	/**
-	 * Deletes multiple items based on query results using an index
-	 *
-	 * @param table The name of the table to delete items from
-	 * @param index The index name to query on
-	 * @param key The key condition to identify items to delete
-	 * @param filter Optional filter to further restrict which items are deleted
-	 * @return The number of items deleted
-	 */
-	int deleteItems (
-		String table,
-		String index,
-		KeyFilter key,
-		DynamoFilter filter = null
-	) { // {{{
-		log.debug (
-			String.join(", ",
-				"Deleting items from table {}",
-				"with index: {}",
-				"key: {}",
-				"and filter: {}"
-			),
-			table,
-			index,
-			key,
-			filter
-		)
+	int deleteItems(String table, String index, KeyFilter key, DynamoFilter filter = null) {
+		filter = filter?.snapshot()
+		List<String> fields = tableKeySchema(table)*.attributeName()
+		def request = queryRequest(table, index, key, filter, fields, 0, null, true, true)
+		List<Map<String, AttributeValue>> keys = []
+		client.queryPaginator(request).forEach { QueryResponse page -> keys.addAll(page.items()) }
+		// An index key can change without changing the table's primary key.
+		DynamoFilter guard = key.asFilter()
+		return batchDelete(table, keys, filter ? guard.and(filter) : guard)
+	}
 
-		List<DynamoMap> itemsToDelete = queryAll (
-			table,
-			index,
-			key,
-			filter,
-			null,
-			DynamoMap.class,
-			true
-		)
+	int deleteItems(String table, DynamoFilter filter = null) {
+		filter = filter?.snapshot()
+		List<String> fields = tableKeySchema(table)*.attributeName()
+		def request = scanRequest(table, filter, fields, null, null, null, null, true)
+		List<Map<String, AttributeValue>> keys = []
+		client.scanPaginator(request).forEach { ScanResponse page -> keys.addAll(page.items()) }
+		def exists = new DynamoFilter('attribute_exists(#pk)', ['#pk': fields.first()], [:])
+		return batchDelete(table, keys, filter ? exists.and(filter) : exists)
+	}
 
-		if (itemsToDelete.isEmpty()) {
-			log.debug("No items found to delete")
-			return 0
+	/** Finish selecting keys before deleting. Each batch rechecks membership atomically. */
+	private int batchDelete(String table, List<Map<String, AttributeValue>> keys, DynamoFilter guard) {
+		keys.collate(maxTransactions).each { List<Map<String, AttributeValue>> batch ->
+			writeBatch(batch.collect { Map<String, AttributeValue> key ->
+				TransactionItems.delete(table, KeyFilter.of(key), guard)
+			})
 		}
-
-		List<Map<String, AttributeValue>> itemMaps = itemsToDelete
-		.collect { DynamoMap item ->
-			item.impress(new DynamoMapper()).storer(false)
-		}
-
-		batchDelete(table, itemMaps)
-
-		return itemsToDelete.size()
-	} // }}}
-
-	/**
-	 * Deletes multiple items based on scan results
-	 *
-	 * @param table The name of the table to delete items from
-	 * @param filter Optional filter to restrict which items are deleted
-	 * @return The number of items deleted
-	 */
-	int deleteItems (
-		String table,
-		DynamoFilter filter = null
-	) { // {{{
-		log.debug (
-			String.join(", ",
-				"Deleting items from table {}",
-				"with filter: {}"
-			),
-			table,
-			filter
-		)
-
-		List<DynamoMap> itemsToDelete = scanAll (
-			table,
-			filter,
-			DynamoMap.class
-		)
-
-		if (itemsToDelete.isEmpty()) {
-			log.debug("No items found to delete")
-			return 0
-		}
-
-		List<Map<String, AttributeValue>> itemMaps = itemsToDelete
-		.collect { DynamoMap item ->
-			item.impress(new DynamoMapper()).storer(false)
-		}
-
-		batchDelete(table, itemMaps)
-
-		return itemsToDelete.size()
-	} // }}}
-
-	/**
-	 * Batch delete items using transactWriteItems
-	 *
-	 * @param table The table name
-	 * @param items The list of item maps to delete
-	 */
-	private void batchDelete (
-		String table,
-		List<Map<String, AttributeValue>> items
-	) { // {{{
-		log.debug("Batch deleting {} items", items.size())
-
-		items.collate(maxTransactions)
-		.each { List<Map<String, AttributeValue>> batch ->
-			List<TransactWriteItem> transactItems = batch
-			.collect { Map<String, AttributeValue> item ->
-				// Extract only the key attributes from the item
-				Map<String, AttributeValue> key = extractKey (
-					table,
-					item
-				)
-
-				TransactWriteItem.builder().delete (
-					Delete.builder()
-						.tableName(table)
-						.key(key)
-						.build()
-				).build()
-			}
-
-			if (transactItems.isEmpty()) {
-				return
-			}
-
-			log.debug(
-				"Executing deletion transaction with {} items",
-				transactItems.size()
-			)
-
-			client.transactWriteItems(
-				TransactWriteItemsRequest.builder()
-					.transactItems(transactItems)
-					.build()
-			)
-		}
-	} // }}}
+		return keys.size()
+	}
 
 	/**
 	 * Gets the key schema for a table
@@ -1290,109 +977,6 @@ class DynamoDb {
 		}
 	} // }}}
 
-	/**
-	 * Converts field names to safe projection expression and attribute names
-	 *
-	 * @param fields The list of field names to project
-	 * @return A tuple containing the projection expression and attribute names map
-	 */
-	private Tuple2<String, Map<String, String>> projectionExpression ( // {{{
-		List<String> fields
-	) {
-		if ( !fields )
-			return new Tuple2(null, [:])
-
-		Map<String, String> attributeNames = [:]
-		List<String> projectionParts = []
-
-		fields.each { String fieldName ->
-			String projectionExpression = nestedProjection(fieldName, attributeNames)
-			projectionParts.add(projectionExpression)
-		}
-
-		return new Tuple2(projectionParts.join(', '), attributeNames)
-	} // }}}
-
-	private String nestedProjection (
-		String fieldPath,
-		Map<String, String> attributeNames
-	) { // {{{
-		// Handle nested paths like 'address.street', 'users[0].name', 'metadata.tags[1]'
-		if (!fieldPath.contains('.') && !fieldPath.contains('[')) {
-			// Simple field name - existing behavior
-			String safeName = fieldPath.replaceAll(/[^a-zA-Z0-9_]/, '')
-			String attributeKey = '#' + safeName
-			attributeNames[attributeKey] = fieldPath
-			return attributeKey
-		}
-
-		// Parse nested path into segments
-		List<String> segments = parseNestedPath(fieldPath)
-		List<String> expressionParts = []
-
-		segments.each { String segment ->
-			if (segment.matches(/^\d+$/)) {
-				// Array index - add as [index] without dot
-				if (expressionParts.size() > 0) {
-					// Append to the last field name
-					String lastPart = expressionParts.last()
-					expressionParts[expressionParts.size() - 1] = lastPart + '[' + segment + ']'
-				}
-			} else {
-				// Field name - create attribute name mapping
-				String safeName = segment.replaceAll(/[^a-zA-Z0-9_]/, '')
-				String attributeKey = '#' + safeName
-				attributeNames[attributeKey] = segment
-				expressionParts.add(attributeKey)
-			}
-		}
-
-		return expressionParts.join('.')
-	} // }}}
-
-	private List<String> parseNestedPath(String fieldPath) { // {{{
-		List<String> segments = []
-		StringBuilder currentSegment = new StringBuilder()
-		boolean inBrackets = false
-
-		fieldPath.each { c ->
-			switch (c) {
-				case '.':
-					if (!inBrackets) {
-						if (currentSegment.length() > 0) {
-							segments.add(currentSegment.toString())
-							currentSegment = new StringBuilder()
-						}
-					} else {
-						currentSegment.append(c)
-					}
-					break
-				case '[':
-					if (currentSegment.length() > 0) {
-						segments.add(currentSegment.toString())
-						currentSegment = new StringBuilder()
-					}
-					inBrackets = true
-					break
-				case ']':
-					if (inBrackets && currentSegment.length() > 0) {
-						segments.add(currentSegment.toString())
-						currentSegment = new StringBuilder()
-					}
-					inBrackets = false
-					break
-				default:
-					currentSegment.append(c)
-			}
-		}
-
-		if (currentSegment.length() > 0) {
-			segments.add(currentSegment.toString())
-		}
-
-		return segments
-	} // }}}
-
 	private ScanRequest scanRequest (
 		String table,
 		DynamoFilter filter,
@@ -1400,27 +984,19 @@ class DynamoDb {
 		Integer limit,
 		Map<String, AttributeValue> last,
 		Integer segment,
-		Integer totalSegments
+		Integer totalSegments,
+		boolean literal = false
 	) {
-		def scanBuilder = ScanRequest.builder()
-			.tableName(table)
-
-		Map<String, String> allAttributeNames = [:]
-		if ( filter ) {
-			allAttributeNames.putAll(filter.expressionNames)
-			scanBuilder
-				.filterExpression(filter.expression)
-				.expressionAttributeValues(filter.expressionValues)
-		}
-
-		if ( projection ) {
-			Tuple2<String, Map<String, String>> projectionTuple = projectionExpression(projection)
-			allAttributeNames.putAll(projectionTuple.V2)
-			scanBuilder.projectionExpression(projectionTuple.V1)
-		}
-
-		if ( !allAttributeNames.isEmpty() )
-			scanBuilder.expressionAttributeNames(allAttributeNames)
+		def scanBuilder = ScanRequest.builder().tableName(table)
+		def bindings = new ExpressionBindings()
+		if (filter)
+			scanBuilder.filterExpression(bindings.bind(filter))
+		if (projection)
+			scanBuilder.projectionExpression(bindings.projection(projection, literal))
+		if (bindings.names)
+			scanBuilder.expressionAttributeNames(bindings.names)
+		if (bindings.values)
+			scanBuilder.expressionAttributeValues(bindings.values)
 
 		if (limit != null && limit > 0)
 			scanBuilder.limit(limit)
@@ -1454,7 +1030,6 @@ class DynamoDb {
 		Integer totalSegments
 	) { // {{{
 		def request = scanRequest(table, filter, projection, limit, last, segment, totalSegments)
-		log.debug("Executing scan request: {}", request)
 
 		def response = client.scan(request)
 
@@ -1474,31 +1049,22 @@ class DynamoDb {
 	/**
 	 * Helper method to retrieve all results by automatically handling pagination
 	 */
+	List<DynamoMap> scanAll (
+		String table,
+		DynamoFilter filter = null
+	) {
+		return scanAll(table, filter, DynamoMap.class)
+	}
+
 	<T extends Storable> List<T> scanAll (
 		String table,
-		DynamoFilter filter = null,
-		Class<T> type = DynamoMap.class,
+		DynamoFilter filter,
+		Class<T> type,
 		Integer limit = null,
 		Integer segment = null,
 		Integer totalSegments = null,
 		List<String> projection = null
 	) { // {{{
-		log.debug (
-			String.join(', ',
-				'Scanning table {}',
-				'with filter: {}',
-				'projection: {}',
-				'limit: {}',
-				'segment: {}/{}'
-			),
-			table,
-			filter,
-			projection,
-			limit,
-			segment,
-			totalSegments
-		)
-
 		def request = scanRequest(table, filter, projection, limit, null, segment, totalSegments)
 
 		def result = []
@@ -1516,38 +1082,35 @@ class DynamoDb {
 		return result
 	} // }}}
 
-	<T extends Storable> List<T> scanAllWithTake (
+	List<DynamoMap> scanAllWithTake (
 		String table,
 		DynamoFilter filter = null,
-		Class<T> type = DynamoMap.class,
+		Integer size
+	) {
+		return scanAllWithTake(table, filter, DynamoMap.class, null, null, null, null, size)
+	}
+
+	<T extends Storable> List<T> scanAllWithTake (
+		String table,
+		DynamoFilter filter,
+		Class<T> type,
 		Integer limit = null,
 		Integer segment = null,
 		Integer totalSegments = null,
 		List<String> projection = null,
 		Integer takeResults
 	) { // {{{
-		log.debug (
-			String.join(', ',
-				'Scanning table {} with take results',
-				'with filter: {}',
-				'projection: {}',
-				'limit: {}',
-				'segment: {}/{}',
-				'takeResults: {}'
-			),
-			table,
-			filter,
-			projection,
-			limit,
-			segment,
-			totalSegments,
-			takeResults
-		)
-
 		return collectPages(limit, takeResults ?: 0) { int pageSize, Map<String, AttributeValue> last ->
 			scan(table, filter, projection, type, pageSize, last, segment, totalSegments)
 		}
 	} // }}}
 
+}
+// Keep the erased Storable return descriptors for clients compiled against 2.0.0.
+@PackageScope
+interface DynamicReads<T extends Storable> {
+	T getItem(String table, KeyFilter key, List<String> fields)
+	T refreshItem(String table, Storable item)
+	T refreshItem(String table, Storable item, List<String> fields)
 }
 // vim: fdm=marker

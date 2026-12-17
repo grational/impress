@@ -15,18 +15,30 @@ class QueryBuilder<T extends Storable> {
 	private KeyFilter key
 	private DynamoFilter filter
 	private List<String> fields
-	private Class<T> type
+	private final Class<T> type
 	private boolean forward = true
 	private Integer limit
 	private Integer takeResults
 	// }}}
+
+	/** @deprecated Use DynamoDb.query so Java infers DynamoMap for untyped reads. */
+	@Deprecated
+	QueryBuilder(DynamoDb dynamoDb, String table, KeyFilter key) {
+		this(dynamoDb, table, key, (Class<T>) DynamoMap.class)
+	}
+
+	/** @deprecated Use DynamoDb.query so Java infers DynamoMap for untyped reads. */
+	@Deprecated
+	QueryBuilder(DynamoDb dynamoDb, String table, String index, KeyFilter key) {
+		this(dynamoDb, table, index, key, (Class<T>) DynamoMap.class)
+	}
 
 	// constructor {{{
 	QueryBuilder (
 		DynamoDb dynamoDb,
 		String table,
 		KeyFilter key,
-		Class<T> type = DynamoMap.class
+		Class<T> type
 	) {
 		this.dynamoDb = dynamoDb
 		this.table = table
@@ -41,7 +53,7 @@ class QueryBuilder<T extends Storable> {
 		String table,
 		String index,
 		KeyFilter key,
-		Class<T> type = DynamoMap.class
+		Class<T> type
 	) {
 		this.dynamoDb = dynamoDb
 		this.table = table
@@ -52,13 +64,15 @@ class QueryBuilder<T extends Storable> {
 	// }}}
 
 	// helpers {{{
-	QueryBuilder<T> as(Class<T> type) {
-		this.type = type
-		return this
+	<U extends Storable> QueryBuilder<U> as(Class<U> type) {
+		return returning(type)
 	}
 
-	QueryBuilder<T> returning(Class<T> type) {
-		return this.as(type)
+	/** Changing the result type must leave existing references type safe. */
+	<U extends Storable> QueryBuilder<U> returning(Class<U> type) {
+		return new QueryBuilder<U>(dynamoDb, table, index, key, type)
+			.fields(fields == null ? null : new ArrayList<String>(fields))
+			.filter(filter).forward(forward).limit(limit).take(takeResults)
 	}
 
 	QueryBuilder<T> filter(DynamoFilter filter) {

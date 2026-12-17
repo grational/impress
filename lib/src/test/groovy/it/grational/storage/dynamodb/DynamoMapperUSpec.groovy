@@ -324,25 +324,20 @@ class DynamoMapperUSpec extends Specification {
 			mapper.versionValues()[':current_revision'].n() == '2147483648'
 	}
 
-	def "Should correctly generate version condition expressions"() { // {{{
+	def "only revision zero permits an absent version"() {
 		given:
-			def mapper = new DynamoMapper().tap {
-				with('v', 1, FieldType.VERSION)
-			}
-			
-		when:
-			def condition = mapper.versionCondition()
-			
-		then:
-			condition == "attribute_not_exists(#v) OR #v = :current_v"
-			
-		when:
-			condition = mapper.versionCondition(false)
-			
-		then:
-			condition == "attribute_not_exists(#v) OR #v = :v"
-	} // }}}
-	
+			def mapper = new DynamoMapper().with('v', revision, FieldType.VERSION)
+
+		expect:
+			mapper.versionCondition() == prefix + '#v = :current_v'
+			mapper.versionCondition(false) == prefix + '#v = :v'
+
+		where:
+			revision | prefix
+			0        | 'attribute_not_exists(#v) OR '
+			1        | ''
+	}
+
 	def "Should generate version names and values maps"() { // {{{
 		given:
 			def mapper = new DynamoMapper().tap {

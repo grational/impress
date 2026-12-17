@@ -2,6 +2,7 @@ package it.grational.storage.dynamodb
 
 import groovy.transform.ToString
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import groovy.transform.EqualsAndHashCode
 import static it.grational.storage.dynamodb.NestedPathProcessor.*
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
@@ -42,7 +43,7 @@ import static it.grational.storage.dynamodb.DynamoFilter.*
 	includeFields = true,
 	includePackage = false
 )
-@EqualsAndHashCode
+@EqualsAndHashCode(includeFields = true)
 @CompileStatic
 class KeyFilter {
 	private Map<String, AttributeValue> map = [:]
@@ -177,7 +178,7 @@ class KeyFilter {
 				"Unsupported key types: ${key}"
 			)
 		map = new LinkedHashMap<String, AttributeValue>(key)
-		this.sortFilter = Optional.of(sortFilter)
+		this.sortFilter = Optional.of(sortFilter.snapshot())
 	}
 
 	/**
@@ -415,55 +416,34 @@ class KeyFilter {
 	}
 
 	/**
-	 * Converts the key to a DynamoDB attribute value map
+	 * Returns the exact values, or just the partition for a range query.
 	 *
 	 * @return A map of attribute names to AttributeValue objects
 	 */
 	Map<String,AttributeValue> toMap() {
-		if (sortFilter.isPresent()) {
-			// For backward compatibility, try to reconstruct the traditional map format
-			// for simple equality conditions
-			def filter = sortFilter.get()
-			def sortKeyInfo = matchFromFilter(filter)
-			if (sortKeyInfo) {
-				Map<String, AttributeValue> result = new LinkedHashMap<>(map)
-				String sortKeyName = (String) sortKeyInfo.get('name')
-				AttributeValue sortKeyValue = (AttributeValue) sortKeyInfo.get('value')
-				result.put(sortKeyName, sortKeyValue)
-				return result
-			}
-		}
-		return new LinkedHashMap<String, AttributeValue>(map)
+		Map<String, AttributeValue> result = new LinkedHashMap<>(map)
+		if (sortFilter.isPresent())
+			result.putAll(sortValue())
+		return result
 	}
-	
-	/**
-	 * Helper method to extract sort key name and value from a simple match DynamoFilter
-	 * Returns null if the filter is not a simple equality match
-	 */
-	private Map<String, Object> matchFromFilter(DynamoFilter filter) {
-		// Check if this is a simple equality expression
-		// (e.g., "#attr_name = :val_name" or "#attr_name.#attr_nested = :val_name")
-		String expr = filter.expression
-		if (expr.matches(/^#[\w_]+(\\.#[\w_]+)* = :[\w_]+$/)) {
-			// Simple equality pattern found
-			def names = filter.expressionNames
-			def values = filter.expressionValues
-			
-			// Extract the value (should be only one for simple match)
-			if (values.size() == 1) {
-				String valueRef = values.keySet().first()
-				AttributeValue actualValue = values[valueRef]
-				
-				// Reconstruct the full attribute name from nested parts
-				String fullName = names.values().join('.')
-				
-				Map<String, Object> result = [:]
-				result.put('name', fullName)
-				result.put('value', actualValue)
-				return result
-			}
-		}
-		return null
+
+	/** Point operations must never drop a predicate or replace the partition key. */
+	@PackageScope
+	Map<String, AttributeValue> exactKey() {
+		def result = toMap()
+		if (sortFilter.isPresent() && result.size() != 2)
+			throw new IllegalArgumentException('A point operation requires distinct, exact key values')
+		return result
+	}
+
+	private Map<String, AttributeValue> sortValue() {
+		def filter = sortFilter.get()
+		def match = filter.expression =~ /^(#\w+) = (:\w+)$/
+		if (!match.matches())
+			return [:]
+		String name = filter.expressionNames[match.group(1)]
+		AttributeValue value = filter.expressionValues[match.group(2)]
+		return name && value != null ? [(name): value] : [:]
 	}
 
 	/**
@@ -492,77 +472,33 @@ class KeyFilter {
 	 * @return An Optional containing a new KeyFilter with just the sort key, or empty if this is a partition-only key
 	 */
 	Optional<KeyFilter> sort() {
-		if (sortFilter.isPresent()) {
-			// Try to extract sort key from simple match conditions
-			def filter = sortFilter.get()
-			def sortKeyInfo = matchFromFilter(filter)
-			if (sortKeyInfo) {
-				String sortKeyName = (String) sortKeyInfo.get('name')
-				AttributeValue sortKeyValue = (AttributeValue) sortKeyInfo.get('value')
-				Map<String, AttributeValue> sortKeyMap = [(sortKeyName): sortKeyValue]
-				return Optional.of(new KeyFilter(sortKeyMap))
-			}
-			return Optional.empty() // Cannot extract sort key from complex range conditions
-		}
-		return Optional.ofNullable (
-			map.size() > 1
-				? new KeyFilter(map.drop(1))
-				: null
-		)
+		Map<String, AttributeValue> result = sortFilter.isPresent() ? sortValue() : map.drop(1)
+		return result ? Optional.of(new KeyFilter(result)) : Optional.empty()
 	}
 
-	/**
-	 * Builds a key condition expression for DynamoDB operations
-	 *
-	 * @return A string representing the key condition expression
-	 */
+	@PackageScope
+	DynamoFilter asFilter() {
+		def bindings = new ExpressionBindings()
+		List<String> terms = map.collect { String name, AttributeValue value ->
+			String ref = bindings.path(name)
+			String token = bindings.value(':' + (safeValueName(name) ?: '_'), value)
+			ref + ' = ' + token
+		}
+		if (sortFilter.isPresent())
+			terms.add(bindings.bind(sortFilter.get()))
+		return bindings.filter(terms.join(' AND '))
+	}
+
 	String condition() {
-		String partitionCondition = map.collect { k, v ->
-			PathResult processed = processForKey(k)
-			"${processed.nameRef} = :${safeValueName(k)}"
-		}.join(' AND ')
-		
-		if (sortFilter.isPresent()) {
-			return "${partitionCondition} AND ${sortFilter.get().expression}"
-		}
-		
-		return partitionCondition
+		return asFilter().expression
 	}
 
-	/**
-	 * Gets the expression attribute names map for this key condition
-	 *
-	 * @return A map of expression attribute name placeholders to actual attribute names
-	 */
 	Map<String, String> conditionNames() {
-		Map<String,String> result = [:]
-		map.each { k, v ->
-			PathResult processed = processForKey(k)
-			result.putAll(processed.nameMap)
-		}
-		
-		if (sortFilter.isPresent()) {
-			result.putAll(sortFilter.get().expressionNames)
-		}
-		
-		return result
+		return asFilter().expressionNames
 	}
 
-	/**
-	 * Gets the expression attribute values map for this key condition
-	 *
-	 * @return A map of expression attribute value placeholders to actual attribute values
-	 */
 	Map<String, AttributeValue> conditionValues() {
-		Map<String, AttributeValue> result = map.collectEntries { k, v ->
-			[ (":${safeValueName(k)}" as String): v ]
-		}
-		
-		if (sortFilter.isPresent()) {
-			result.putAll(sortFilter.get().expressionValues)
-		}
-		
-		return result
+		return asFilter().expressionValues
 	}
 
 	/**

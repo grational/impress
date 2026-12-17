@@ -89,6 +89,27 @@ Batch writes are split into DynamoDB transaction-sized chunks:
 dynamo.putItems('users', users)
 ```
 
+## Dynamic Data
+
+Impress preserves the types of mixed and nested lists,
+boolean values, explicit nulls and binary values on a full `DynamoMap`
+read and rewrite. Use `SdkBytes`, the Amazon Java client’s immutable
+binary value type, for binary fields. Unknown value types raise
+`IllegalArgumentException` during mapping.
+
+Nonempty sets of strings, numbers or binary values use the corresponding
+DynamoDB set type. Native sets are read into `LinkedHashSet`. DynamoDB does
+not guarantee a set's iteration order. Use a list when order matters or
+when migrating a scalar set previously saved as a list. Empty collections
+and collections of objects are stored as lists. Object collections with
+`Storable` children skip null children. Ordinary document lists preserve
+explicit null positions.
+
+An explicit null in a dynamic map stores a null attribute. Omit an entry
+to leave that attribute unchanged during an update. Use `remove` to delete it.
+When updating a `DynamoMap`, keys are literal field names, including dots.
+Use `DynamoMapper` for nested changes such as `profile.address.city`.
+
 ## GetItem Builder
 
 ```groovy
@@ -234,6 +255,12 @@ Literal dots can be escaped:
 match('api\\.v2.status', 'ok')
 ```
 
+Filters, projections and mapper updates share the same path rules.
+For example, `rows[0].value` addresses the first list element, while
+`rows.0.value` addresses a map field named `0`. Impress assigns distinct
+placeholders to colliding names and values within each request. When
+writing a custom filter, supply every placeholder it references.
+
 ## Key Conditions
 
 Exact partition key:
@@ -325,6 +352,28 @@ Use explicit `FieldType.PARTITION_KEY` and `FieldType.SORT_KEY` only when you
 need a standalone mapper to expose `mapper.key()` before a `DynamoDb` operation
 has a table name available.
 
+## Deleting Items
+
+Use an exact key for a single read, deletion, attribute removal or
+transactional update. A range such as `greater("createdAt", cutoff)`
+belongs in a query or a query-based `deleteItems`. Point operations
+reject a range before sending a request. For compatibility, `toMap()`
+on a range still contains only its partition key.
+
+`deleteItems` selects primary keys before it starts deleting. Every
+transaction of up to 25 deletions checks the selection conditions again,
+including any index predicate and filter. If a selected row disappears
+or stops matching, the service cancels the group and the exception
+propagates. Earlier groups remain committed. After a conflict, read the
+current state before deciding whether to repeat the operation.
+
+An edit that still satisfies the predicate remains eligible for deletion.
+Include a revision in the condition when the exact revision matters.
+`deleteItem` by itself uses only the key. Use a conditional transaction
+for a guarded single deletion.
+
+Dropping a missing table is harmless. `dropTable` propagates other failures.
+
 ## Optimistic Locking
 
 Use `withVersion("revision", revision, versioned)` in a portable
@@ -332,6 +381,13 @@ Use `withVersion("revision", revision, versioned)` in a portable
 For a versioned write DynamoDB checks the previous revision and increments
 the root revision once. The original object keeps its old value. Read the
 saved item before updating it again.
+
+Initialize new items with revision zero. Zero allows an absent revision
+or an existing zero. A nonzero revision must already exist and match,
+including on ordinary `putItem`, `putItems` and `updateItem` calls.
+Passing a null revision to `withVersion` with versioning enabled raises
+`IllegalArgumentException`. A partial read that omitted the revision
+cannot establish which revision the caller edited.
 
 Nested versions are data inside the root item. They do not create extra
 conditions or increments. Use `withItem(key, item, versioned)` and
@@ -431,6 +487,11 @@ version condition.
 mapped values without automatic version increment. `put(table, item, false)`
 also disables automatic version handling. Versioned domain objects are not
 updated in memory on commit. Reload persisted state before a new logical edit.
+
+For `update(table, key, changes, condition)`, a revision marked in `changes`
+adds a second requirement. Both the explicit condition and the revision
+check must succeed. The update advances the revision once. The mapper and
+the supplied filter retain their original values.
 
 ### Failures And Safe Replay
 

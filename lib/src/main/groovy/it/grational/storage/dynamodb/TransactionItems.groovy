@@ -11,10 +11,7 @@ class TransactionItems {
 		DynamoMapper mapper = item.impress(new DynamoMapper(), versioned) as DynamoMapper
 		def put = Put.builder().tableName(table)
 		if (mapper.hasVersion()) {
-			String name = mapper.versionNames().keySet().first()
-			String value = mapper.versionValues().keySet().first()
-			boolean initial = new BigDecimal(mapper.versionValues()[value].n()) == 0
-			put.conditionExpression(initial ? mapper.versionCondition() : ("$name = $value" as String))
+			put.conditionExpression(mapper.versionCondition())
 				.expressionAttributeNames(mapper.versionNames()).expressionAttributeValues(mapper.versionValues())
 			mapper.incrementVersion()
 		}
@@ -23,27 +20,34 @@ class TransactionItems {
 
 	static TransactWriteItem put(String table, Storable item, DynamoFilter condition) {
 		def put = Put.builder().tableName(table).item(item.impress(new DynamoMapper(), false).storer())
-			.conditionExpression(condition.expression).expressionAttributeNames(condition.expressionNames)
+			.conditionExpression(condition.expression)
+		if (condition.expressionNames)
+			put.expressionAttributeNames(condition.expressionNames)
 		if (condition.expressionValues)
 			put.expressionAttributeValues(condition.expressionValues)
 		return TransactWriteItem.builder().put(put.build()).build()
 	}
 
 	static TransactWriteItem delete(String table, KeyFilter key, DynamoFilter condition) {
-		def deletion = Delete.builder().tableName(table).key(key.toMap())
-			.conditionExpression(condition.expression).expressionAttributeNames(condition.expressionNames)
+		def deletion = Delete.builder().tableName(table).key(key.exactKey())
+			.conditionExpression(condition.expression)
+		if (condition.expressionNames)
+			deletion.expressionAttributeNames(condition.expressionNames)
 		if (condition.expressionValues)
 			deletion.expressionAttributeValues(condition.expressionValues)
 		return TransactWriteItem.builder().delete(deletion.build()).build()
 	}
 
 	static TransactWriteItem update(String table, KeyFilter key, DynamoMapper changes, DynamoFilter condition) {
-		def update = Update.builder().tableName(table).key(key.toMap())
-			.updateExpression(changes.updateExpression()).conditionExpression(condition.expression)
-			.expressionAttributeNames(changes.expressionNames(condition.expressionNames))
-		Map<String, AttributeValue> values = changes.expressionValues(condition.expressionValues)
-		if (values)
-			update.expressionAttributeValues(values)
+		def bindings = new ExpressionBindings()
+		def guard = changes.hasVersion() ? condition.and(changes.versionGuard()) : condition
+		def update = Update.builder().tableName(table).key(key.exactKey())
+			.conditionExpression(bindings.bind(guard))
+			.updateExpression(changes.renderUpdate(bindings, true))
+		if (bindings.names)
+			update.expressionAttributeNames(bindings.names)
+		if (bindings.values)
+			update.expressionAttributeValues(bindings.values)
 		return TransactWriteItem.builder().update(update.build()).build()
 	}
 }

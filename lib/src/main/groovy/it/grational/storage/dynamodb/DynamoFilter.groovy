@@ -2,6 +2,8 @@ package it.grational.storage.dynamodb
 
 // imports {{{
 import groovy.transform.ToString
+import groovy.transform.EqualsAndHashCode
+import groovy.transform.PackageScope
 import groovy.transform.CompileStatic
 import static it.grational.storage.dynamodb.NestedPathProcessor.*
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
@@ -18,6 +20,7 @@ import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.*
 	includeFields=true,
 	includeNames=true
 )
+@EqualsAndHashCode
 @CompileStatic
 class DynamoFilter {
 	// fields {{{
@@ -35,6 +38,11 @@ class DynamoFilter {
 		this.expressionNames = ean
 		this.expressionValues = eav
 	} // }}}
+
+	@PackageScope
+	DynamoFilter snapshot() {
+		return new DynamoFilter(expression, new LinkedHashMap<>(expressionNames), new LinkedHashMap<>(expressionValues))
+	}
 
 	// Static factory methods - for use with static imports
 
@@ -260,27 +268,15 @@ class DynamoFilter {
 		String operator,
 		String name2
 	) {
-		PathResult processed1 = processForFilter(name1)
-		PathResult processed2 = processForFilter(name2)
-
-		String nameRef1 = processed1.nameRef
-		String nameRef2 = processed2.nameRef
-
-		Map<String, String> nameMap = [:]
-		nameMap.putAll(processed1.nameMap)
-		nameMap.putAll(processed2.nameMap)
-
+		def bindings = new ExpressionBindings()
+		String nameRef1 = bindings.path(name1, FILTER_ATTRIBUTE_PREFIX)
+		String nameRef2 = bindings.path(name2, FILTER_ATTRIBUTE_PREFIX)
 		String safeOperator = operator.trim()
 
 		if (!['>', '<', '>=', '<=', '=', '<>'].contains(safeOperator))
 			throw new IllegalArgumentException("Unsupported operator: ${operator}")
 
-		String fe = "${nameRef1} ${safeOperator} ${nameRef2}"
-		return new DynamoFilter(
-			fe,
-			nameMap,
-			[:]  // No expression values needed since we're comparing attributes
-		)
+		return bindings.filter("${nameRef1} ${safeOperator} ${nameRef2}")
 	} // }}}
 
 	// attributes comparison methods {{{
@@ -487,46 +483,12 @@ class DynamoFilter {
 		String operator,
 		List<DynamoFilter> filters
 	) { // {{{
-		Map<String, String> names = [:]
-		Map<String, AttributeValue> values = [:]
-		List<String> expressions = []
-
-		filters.each { DynamoFilter df ->
-			names += df.expressionNames
-			Tuple2<Map<String, AttributeValue>, String> merged = mergeValues(values, df)
-			values = merged.V1
-			String expr = merged.V2
-
-			boolean needsParens =
-				expr.contains(' AND ') ||
-				expr.contains(' OR ')  ||
-				expr.startsWith('NOT ')
-			expressions << (needsParens ? "(${expr})" as String : expr)
+		def bindings = new ExpressionBindings()
+		List<String> expressions = filters.collect { DynamoFilter filter ->
+			String expr = bindings.bind(filter)
+			needsGrouping(expr) || expr.startsWith('NOT ') ? '(' + expr + ')' : expr
 		}
-
-		return new DynamoFilter(expressions.join(" ${operator} "), names, values)
-	} // }}}
-
-	private static Tuple2<Map<String, AttributeValue>, String> mergeValues (
-		Map<String, AttributeValue> combined,
-		DynamoFilter filter
-	) { // {{{
-		Map<String, AttributeValue> result = combined
-		String expression = filter.expression
-		int counter; String key
-		filter.expressionValues.each { String k, AttributeValue v ->
-			counter = 1
-			key = k
-
-			while (result.containsKey(key))
-				key = "${k}_${counter++}"
-
-			if ( k != key )
-				expression = expression.replaceAll(k, key)
-
-			result[key] = v
-		}
-		return new Tuple2(result, expression)
+		return bindings.filter(expressions.join(" $operator "))
 	} // }}}
 
 	String getExpression() { // {{{
@@ -542,7 +504,7 @@ class DynamoFilter {
 	} // }}}
 
 	private static boolean needsGrouping(String expr) {
-		expr.contains(' AND ') || expr.contains(' OR ')
+		return (expr =~ /(?i)\s(?:AND|OR)\s/).find()
 	}
 
 }

@@ -128,6 +128,13 @@ mapping, and `DynamoMap` as a standard `Map<String, Object>`.
 
 ## Compatibility
 
+Impress 2.0.0 includes [typed Java reads and updates](docs/java.md#java-in-impress-200),
+[optimistic locking](docs/features.md#optimistic-locking) and
+[conditional bulk deletes](docs/features.md#deleting-items).
+If you downloaded the December 16 build before the tags were replaced,
+refresh the dependency in every build environment and recompile your application.
+For Gradle, run `./gradlew --refresh-dependencies build`.
+
 Starting with 2.0, all variants come from the same commit. Choose the Groovy
 major version used by your application. The minimum Java version follows
 from that choice. A Java-only project can use any compatible row.

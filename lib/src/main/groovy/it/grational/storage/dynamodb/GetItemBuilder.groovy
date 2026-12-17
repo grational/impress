@@ -14,15 +14,21 @@ class GetItemBuilder<T extends Storable> {
 	private KeyFilter key
 	private List<String> fields
 	private boolean strongRead = false
-	private Class<T> type
+	private final Class<T> type
 	// }}}
 	
+	/** @deprecated Use DynamoDb.getItem so Java infers DynamoMap for untyped reads. */
+	@Deprecated
+	GetItemBuilder(DynamoDb dynamo, String table, KeyFilter key) {
+		this(dynamo, table, key, (Class<T>) DynamoMap.class)
+	}
+
 	// constructor {{{
 	GetItemBuilder (
 		DynamoDb dynamo,
 		String table,
 		KeyFilter key,
-		Class<T> type = DynamoMap.class
+		Class<T> type
 	) {
 		this.dynamo = dynamo
 		this.table = table
@@ -32,13 +38,15 @@ class GetItemBuilder<T extends Storable> {
 	// }}}
 	
 	// helpers {{{
-	GetItemBuilder<T> as(Class<T> type) {
-		this.type = type
-		return this
+	<U extends Storable> GetItemBuilder<U> as(Class<U> type) {
+		return returning(type)
 	}
 
-	GetItemBuilder<T> returning(Class<T> type) {
-		return this.as(type)
+	/** Changing the result type must leave existing references type safe. */
+	<U extends Storable> GetItemBuilder<U> returning(Class<U> type) {
+		return new GetItemBuilder<U>(dynamo, table, key, type)
+			.fields(fields == null ? null : new ArrayList<String>(fields))
+			.consistent(strongRead)
 	}
 
 	GetItemBuilder<T> fields(List<String> fields) {

@@ -7,6 +7,15 @@ import software.amazon.awssdk.services.dynamodb.model.GetItemResponse
 import spock.lang.Specification
 
 class RecordSpec extends Specification {
+	def 'records with one component receive only that field and preserve declared element types'() {
+		given:
+			def db = new DynamoDb(Mock(DynamoDbClient))
+
+		expect:
+			db.instantiate(JavaRecord.Wrapper, [info: [name: 'Ada']]) == new JavaRecord.Wrapper([name: 'Ada'])
+			db.instantiate(JavaRecord.Scores, [scores: [1.0G, 2.0G]]) == new JavaRecord.Scores([1, 2])
+	}
+
 	def 'getItem rebuilds a record with another record, a list and a set'() {
 		given:
 			def lead = new JavaRecord('1', 'Alice', 2L)

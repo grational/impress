@@ -31,7 +31,7 @@ class ScanBuilderICSpec extends Specification {
 		String data
 		String tagField
 		boolean enabled = true
-		Integer version = 1
+		Integer version = 0
 
 		@Override
 		DynamoDbMapper impress (

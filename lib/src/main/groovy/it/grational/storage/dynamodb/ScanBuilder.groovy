@@ -13,18 +13,24 @@ class ScanBuilder<T extends Storable> {
 	private String table
 	private DynamoFilter filter
 	private List<String> fields
-	private Class<T> type
+	private final Class<T> type
 	private Integer limit
 	private Integer takeResults
 	private Integer segment
 	private Integer totalSegments
 	// }}}
 
+	/** @deprecated Use DynamoDb.scan so Java infers DynamoMap for untyped reads. */
+	@Deprecated
+	ScanBuilder(DynamoDb dynamoDb, String table) {
+		this(dynamoDb, table, (Class<T>) DynamoMap.class)
+	}
+
 	// constructor {{{
 	ScanBuilder (
 		DynamoDb dynamoDb,
 		String table,
-		Class<T> type = DynamoMap.class
+		Class<T> type
 	) {
 		this.dynamoDb = dynamoDb
 		this.table = table
@@ -33,13 +39,15 @@ class ScanBuilder<T extends Storable> {
 	// }}}
 
 	// helpers {{{
-	ScanBuilder<T> as(Class<T> type) {
-		this.type = type
-		return this
+	<U extends Storable> ScanBuilder<U> as(Class<U> type) {
+		return returning(type)
 	}
 
-	ScanBuilder<T> returning(Class<T> type) {
-		return this.as(type)
+	/** Changing the result type must leave existing references type safe. */
+	<U extends Storable> ScanBuilder<U> returning(Class<U> type) {
+		return new ScanBuilder<U>(dynamoDb, table, type)
+			.fields(fields == null ? null : new ArrayList<String>(fields))
+			.filter(filter).segment(segment, totalSegments).limit(limit).take(takeResults)
 	}
 
 	ScanBuilder<T> filter(DynamoFilter filter) {

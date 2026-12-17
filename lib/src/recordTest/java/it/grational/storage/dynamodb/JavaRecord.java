@@ -4,12 +4,27 @@ import it.grational.storage.DbMapper;
 import it.grational.storage.Storable;
 import java.util.List;
 import java.util.Set;
+import java.util.Map;
 
 public record JavaRecord(
 	String id,
 	String name,
 	long score
 ) implements DynamoStorable {
+	public record Scores(List<Integer> scores) implements DynamoStorable {
+		@Override
+		public DynamoDbMapper impress(DynamoDbMapper mapper, boolean versioned) {
+			return mapper.with("scores", scores.toArray(new Number[0]));
+		}
+	}
+
+	public record Wrapper(Map<String, Object> info) implements DynamoStorable {
+		@Override
+		public DynamoDbMapper impress(DynamoDbMapper mapper, boolean versioned) {
+			return mapper.withItem("info", new DynamoMap(info), versioned);
+		}
+	}
+
 	public record Team(JavaRecord lead, List<JavaRecord> members, Set<JavaRecord> reviewers)
 		implements Storable {
 		@Override

@@ -31,7 +31,7 @@ class GetItemBuilderUSpec extends Specification {
 		String data
 		String tagField
 		boolean enabled = true
-		Integer version = 1
+		Integer version = 0
 
 		@Override
 		DynamoDbMapper impress (
@@ -51,7 +51,7 @@ class GetItemBuilderUSpec extends Specification {
 
 			mapper.with('enabled', enabled)
 
-			if (version)
+			if (version != null)
 				mapper.with (
 					'version', version,
 					versioned
@@ -66,7 +66,7 @@ class GetItemBuilderUSpec extends Specification {
 			this.data = source.data
 			this.tagField = source.tagField
 			this.enabled = source.containsKey('enabled') ? source.enabled : true
-			this.version = source.version ?: 1
+			this.version = source.version ?: 0
 		}
 	} // }}}
 
@@ -103,7 +103,7 @@ class GetItemBuilderUSpec extends Specification {
 			result.data == 'test data'
 			result.tagField == 'category_a'
 			result.enabled == true
-			result.version == 2
+			result.version == 1
 
 		cleanup:
 			dynamo.dropTable(table)
@@ -269,6 +269,7 @@ class GetItemBuilderUSpec extends Specification {
 		and:
 			TestItem item = new TestItem (
 				id: 'types1',
+				version: 1,
 				data: 'typed data',
 				tagField: 'type_test',
 				enabled: false

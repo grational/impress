@@ -89,6 +89,26 @@ public final class JavaCompatibilityFixture {
 		return map;
 	}
 
+	public static void checkBuilders(DynamoDb db, String table, KeyFilter key) {
+		GetItemBuilder<DynamoMap> original = db.getItem(table, key).consistent().fields("id", "score");
+		GetItemBuilder<JavaBean> view = original.returning(JavaBean.class);
+		DynamoMap row = original.get();
+		JavaBean bean = view.get();
+		if (!row.get("id").equals(bean.getId()) || bean.getName() != null || bean.getScore() != 1)
+			throw new AssertionError("The typed projection lost its fields or affected its source");
+
+		List<DynamoMap> all = db.scan(table).list();
+		List<JavaBean> filtered = db.scan(table).filter(DynamoFilter.match("score", 1))
+			.limit(1).take(1).returning(JavaBean.class).list();
+		List<JavaBean> matches = db.query(table, key).fields("id").returning(JavaBean.class).list();
+		if (all.size() != 2 || filtered.size() != 1 || filtered.get(0).getScore() != 1 ||
+				matches.size() != 1 || matches.get(0).getName() != null)
+			throw new AssertionError("Lost result type or builder options");
+
+		db.updateItem(table, new DynamoMapper().with("id", bean.getId()).with("score", 2));
+		db.transaction().update(table, key, new DynamoMapper().with("score", 3), DynamoFilter.match("score", 2)).commit();
+	}
+
 	public static List<JavaBean> latest(DynamoDb db, KeyFilter key) {
 		return db.query("orders", key, JavaBean.class)
 			.backward()

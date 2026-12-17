@@ -1,6 +1,7 @@
 package it.grational.storage.dynamodb
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 
 /**
  * Utility class for handling nested attribute paths in DynamoDB expressions.
@@ -60,38 +61,24 @@ class NestedPathProcessor {
 	 * Core implementation of nested path processing
 	 */
 	private static PathResult processNestedPath(String path, String prefix) {
-		PathResult result = new PathResult()
+		def bindings = new ExpressionBindings()
+		String ref = path == null ? '' : render(path, prefix, bindings)
+		return new PathResult(nameRef: ref, nameMap: bindings.names)
+	}
 
-		if (path == null) {
-			result.nameRef = ""
-			result.nameMap = [:]
-			return result
+	/** Only bracketed integers are indices. An escaped dot belongs to the attribute. */
+	@PackageScope
+	static String render(String path, String prefix, ExpressionBindings bindings) {
+		List<String> refs = []
+		for (String part : path.split(/(?<!\\)\./, -1)) {
+			def segment = part =~ /^([^\[\]]+)((?:\[\d+\])*)$/
+			if (!segment.matches())
+				throw new IllegalArgumentException("Invalid document path: $path")
+			String attribute = segment.group(1).replace('\\.', '.')
+			String ref = bindings.name(prefix + (sanitize(attribute) ?: '_'), attribute)
+			refs.add(ref + segment.group(2))
 		}
-
-		if (!path.contains('.')) {
-			// Simple case: no nested fields
-			String safe = sanitize(path)
-			String nameRef = "${prefix}${safe}"
-			result.nameRef = nameRef
-			result.nameMap = [(nameRef): path]
-			return result
-		}
-
-		// Handle nested field path
-		String[] parts = path.split(/\./)
-		Map<String, String> nameMap = [:]
-		List<String> nameRefs = []
-
-		parts.each { String part ->
-			String safe = sanitize(part)
-			String nameRef = "${prefix}${safe}"
-			nameMap[nameRef] = part
-			nameRefs << nameRef
-		}
-
-		result.nameRef = nameRefs.join('.')
-		result.nameMap = nameMap
-		return result
+		return refs.join('.')
 	}
 
 	/**
@@ -110,7 +97,7 @@ class NestedPathProcessor {
 	 * @return A sanitized string suitable for use in value placeholders
 	 */
 	static String safeValueName(String path) {
-		return path?.replaceAll(/[^a-zA-Z0-9_]/, '') ?: ''
+		return sanitize(path)
 	}
 
 	/**
