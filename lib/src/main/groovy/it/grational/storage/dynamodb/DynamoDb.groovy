@@ -23,6 +23,7 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 	private final DynamoDbClient client
 	private final boolean ownsClient
 	private final static Integer maxTransactions = 25
+	private static final int MAX_FILTER_READ_AHEAD = 100
 	private static final boolean supportsRecords = Class.getMethods().any { it.name == 'isRecord' }
 	// }}}
 
@@ -51,12 +52,30 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		Storable storable,
 		boolean versioned = true
 	) { // {{{
-		putItems (
-			table,
-			[storable],
-			versioned
-		)
+		def put = TransactionItems.preparePut(table, storable, versioned)
+		def request = PutItemRequest.builder().tableName(table).item(put.item())
+		if (put.conditionExpression()) {
+			request.conditionExpression(put.conditionExpression())
+				.expressionAttributeNames(put.expressionAttributeNames())
+				.expressionAttributeValues(put.expressionAttributeValues())
+		}
+		try {
+			client.putItem(request.build())
+		} catch (ConditionalCheckFailedException failure) {
+			throw canceledPut('ConditionalCheckFailed', failure)
+		} catch (TransactionConflictException failure) {
+			throw canceledPut('TransactionConflict', failure)
+		}
 	} // }}}
+
+	// Preserve the cancellation reason exposed by the former single-item transaction.
+	private static TransactionCanceledException canceledPut(String code, DynamoDbException failure) {
+		def reason = CancellationReason.builder().code(code).message(failure.message).build()
+		return (TransactionCanceledException) TransactionCanceledException.builder()
+			.message(code + ': ' + failure.message).cancellationReasons(reason)
+			.statusCode(failure.statusCode()).requestId(failure.requestId())
+			.awsErrorDetails(failure.awsErrorDetails()).cause(failure).build()
+	}
 
 	void putItems (
 		String table,
@@ -402,6 +421,7 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 	private static <T> List<T> collectPages (
 		Integer limit,
 		Integer takeResults,
+		boolean filtered,
 		Closure<PagedResult<T>> fetch
 	) {
 		if (takeResults != null && takeResults <= 0)
@@ -409,20 +429,36 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 
 		List<T> results = []
 		Map<String, AttributeValue> last = [:]
+		int readAhead = 0
 		do {
+			int remaining = takeResults == null ? Integer.MAX_VALUE : takeResults - results.size()
 			int pageSize = limit ?: 0
-			if (takeResults != null) {
-				int remaining = takeResults - results.size()
+			if (takeResults != null && !filtered) {
 				pageSize = pageSize > 0 ? Math.min(pageSize, remaining) : remaining
+			} else if (takeResults != null && pageSize <= 0) {
+				// Filters run after evaluation. Widen subsequent reads when no limit was given.
+				pageSize = Math.max(remaining, readAhead)
+				readAhead = (int) Math.min(MAX_FILTER_READ_AHEAD, 2L * pageSize)
 			}
 
-			PagedResult<T> page = fetch.call(pageSize, last)
+			PagedResult<T> page = fetch.call(pageSize, last, remaining)
 			results.addAll(page.items)
 			// A filter can empty a page while its cursor still points to the next one.
 			last = page.last
 		} while (last && (takeResults == null || results.size() < takeResults))
 
-		return takeResults == null ? results : results.take(takeResults)
+		return results
+	}
+
+	private <T> PagedResult<T> mappedPage (
+		List<Map<String, AttributeValue>> items, Map<String, AttributeValue> last,
+		Class<T> type, boolean partial, int remaining
+	) {
+		// Avoid converting surplus matches (including invalid data outside the requested slice).
+		List<T> results = items.subList(0, Math.min(items.size(), remaining)).collect { item ->
+			instantiate(type, new DynamoMapper(item).builder(), partial)
+		}
+		return new PagedResult<T>(results, last)
 	}
 
 	@PackageScope
@@ -437,8 +473,9 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		Integer limit,
 		Integer takeResults
 	) {
-		return collectPages(limit, takeResults) { int pageSize, Map<String, AttributeValue> last ->
-			query(table, index, key, filter, fields, type, pageSize, last, forward)
+		return collectPages(limit, takeResults, filter != null) { int pageSize, Map<String, AttributeValue> last, int remaining ->
+			def request = queryRequest(table, index, key, filter, fields, pageSize, last, forward)
+			queryPage(request, type, remaining)
 		}
 	}
 
@@ -500,19 +537,15 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		boolean forward
 	) { // {{{
 		def request = queryRequest(table, index, key, filter, fields, limit, last, forward)
+		return queryPage(request, type, Integer.MAX_VALUE)
+	} // }}}
+
+	private <T> PagedResult<T> queryPage(QueryRequest request, Class<T> type, int remaining) {
 		def response = client.query(request)
 		log.debug("Found {} items", response.count())
-
-		List<T> items = response.items().collect { item ->
-			Map<String,Object> builder = new DynamoMapper(item).builder()
-			instantiate(type, builder, fields || index)
-		}
-
-		return new PagedResult<T> (
-			items,
-			response.lastEvaluatedKey()
-		)
-	} // }}}
+		return mappedPage(response.items(), response.lastEvaluatedKey(), type,
+			request.projectionExpression() || request.indexName(), remaining)
+	}
 
 	private QueryRequest queryRequest (
 		String table, String index, KeyFilter key, DynamoFilter filter, List<String> fields,
@@ -1052,21 +1085,15 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		Integer totalSegments
 	) { // {{{
 		def request = scanRequest(table, filter, projection, limit, last, segment, totalSegments)
-
-		def response = client.scan(request)
-
-		log.debug("Found {} items", response.count())
-
-		List<T> items = response.items().collect { item ->
-			Map<String,Object> builder = new DynamoMapper(item).builder()
-			instantiate(type, builder, !!projection)
-		}
-
-		return new PagedResult<T> (
-			items,
-			response.lastEvaluatedKey()
-		)
+		return scanPage(request, type, Integer.MAX_VALUE)
 	} // }}}
+
+	private <T> PagedResult<T> scanPage(ScanRequest request, Class<T> type, int remaining) {
+		def response = client.scan(request)
+		log.debug("Found {} items", response.count())
+		return mappedPage(response.items(), response.lastEvaluatedKey(), type,
+			!!request.projectionExpression(), remaining)
+	}
 
 	/**
 	 * Helper method to retrieve all results by automatically handling pagination
@@ -1122,8 +1149,9 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		List<String> projection = null,
 		Integer takeResults
 	) { // {{{
-		return collectPages(limit, takeResults ?: 0) { int pageSize, Map<String, AttributeValue> last ->
-			scan(table, filter, projection, type, pageSize, last, segment, totalSegments)
+		return collectPages(limit, takeResults ?: 0, filter != null) { int pageSize, Map<String, AttributeValue> last, int remaining ->
+			def request = scanRequest(table, filter, projection, pageSize, last, segment, totalSegments)
+			scanPage(request, type, remaining)
 		}
 	} // }}}
 

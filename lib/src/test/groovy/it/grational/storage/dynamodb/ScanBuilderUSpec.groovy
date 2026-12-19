@@ -12,6 +12,50 @@ class ScanBuilderUSpec extends Specification {
 	def db = new DynamoDb(client)
 	def cursor = [id: AttributeValue.fromS('cursor')]
 
+	def 'a selective scan grows its default read size up to 100 and stops on the first match'() {
+		given:
+			def limits = []
+
+		when:
+			def items = db.scan('orders').filter(DynamoFilter.match('paid', true)).take(1).list()
+
+		then:
+			9 * client.scan(_ as ScanRequest) >> { ScanRequest request ->
+				limits << request.limit()
+				def key = [id: AttributeValue.fromS(limits.size().toString())]
+				ScanResponse.builder().items(limits.size() == 9 ? [key] : []).lastEvaluatedKey(key).build()
+			}
+			limits == [1, 2, 4, 8, 16, 32, 64, 100, 100]
+			items*.id == ['9']
+	}
+
+	def 'filtered scan keeps the page limit across sparse pages and trims the last page before mapping'() {
+		given:
+			def first = [id: AttributeValue.fromS('first')]
+			def second = [id: AttributeValue.fromS('second')]
+			def invalid = [score: AttributeValue.fromN('2.5')]
+			def pages = [
+				ScanResponse.builder().lastEvaluatedKey(cursor).build(),
+				ScanResponse.builder().items([first]).lastEvaluatedKey(first).build(),
+				ScanResponse.builder().items([second, invalid]).lastEvaluatedKey(second).build()
+			]
+			def requests = []
+
+		when:
+			def items = db.scan('orders', JavaCompatibilityFixture.JavaBean)
+				.segment(1, 3).filter(DynamoFilter.match('paid', true)).limit(50).take(2).list()
+
+		then:
+			3 * client.scan(_ as ScanRequest) >> { ScanRequest request ->
+				requests << request
+				pages.remove(0)
+			}
+			0 * client._
+			items*.id == ['first', 'second']
+			requests.every { it.limit() == 50 && it.segment() == 1 && it.totalSegments() == 3 }
+			requests*.exclusiveStartKey() == [[:], cursor, first]
+	}
+
 	def 'list applies the configured limit to each request and follows the cursor'() {
 		given:
 			def pages = ['a', 'b'].collect { id ->

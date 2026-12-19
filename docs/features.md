@@ -83,7 +83,17 @@ dynamo.putItem('users', new DynamoMap(
 ))
 ```
 
-Batch writes are split into DynamoDB transaction-sized chunks:
+`putItem` sends one DynamoDB `PutItem` request. A versioned write checks
+the current revision and advances it in that same request. For compatibility,
+a failed condition or a conflict with another transaction still raises
+`TransactionCanceledException` with a single cancellation reason. Its cause
+is the original DynamoDB exception.
+
+For a write that needs a stable token for replay after a timeout, use
+[`transaction(token)`](#failures-and-safe-replay). A single `putItem` has no
+transaction token. Check the stored state if the outcome is uncertain.
+
+`putItems` groups writes into independent transactions of up to 25 items.
 
 ```groovy
 dynamo.putItems('users', users)
@@ -187,9 +197,11 @@ Both `query` and `scan` support the same controls for `list()`.
 
 - `limit(n)` bounds the number of items evaluated per request before filtering.
 - `take(n)` stops after collecting at most `n` matching items across all pages.
-- With both, each request evaluates at most the smaller of the page limit
-  and the number of matches still needed. An empty filtered page with a
-  continuation key still leads to another request.
+- Without a filter, each request is capped at the number of results still
+  needed and respects any smaller page limit.
+- With a filter, an explicit positive `limit` sets the page size even when
+  `take` asks for fewer matches. Only the requested matches are converted to
+  objects. An empty page with a continuation key still leads to another request.
 
 ```groovy
 def orders = dynamo.query('orders', KeyFilter.of('customerId', 'customer-1'))
@@ -201,6 +213,13 @@ def orders = dynamo.query('orders', KeyFilter.of('customerId', 'customer-1'))
 
 With five small matching orders, the successive request limits are 2, 2 and 1.
 Without `take(5)`, `list()` follows the continuation keys to the end.
+
+For a selective filter, `limit(100).take(1)` can find the first match among
+100 small items in one request. It can also evaluate 100 items when the first
+one matches. Choose a smaller limit to reduce that extra work. With a filter
+and no explicit limit, `take(1)` starts with one item and doubles the request
+size on subsequent pages up to 100. Larger result counts always allow at
+least the number of matches still needed when no page limit is set.
 
 For manual pagination, `paged(n, lastKey)` makes one request with its own
 explicit limit. The `limit()` and `take()` settings only apply to `list()`.

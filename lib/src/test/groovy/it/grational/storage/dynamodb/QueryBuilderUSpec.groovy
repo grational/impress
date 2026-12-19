@@ -13,6 +13,45 @@ class QueryBuilderUSpec extends Specification {
 	def first = [id: AttributeValue.fromS('first')]
 	def second = [id: AttributeValue.fromS('second')]
 
+	def 'filtered take uses the requested page size and maps only the requested matches'() {
+		given:
+			def invalid = [score: AttributeValue.fromN('2.5')]
+			def page = QueryResponse.builder().items([first, invalid]).lastEvaluatedKey(second).build()
+
+		when:
+			def items = db.query('orders', 'byCustomer', key, JavaCompatibilityFixture.JavaBean)
+				.filter(DynamoFilter.match('paid', true)).backward().limit(100).take(1).list()
+
+		then:
+			1 * client.query({ QueryRequest request ->
+				request.limit() == 100 && request.filterExpression() && !request.scanIndexForward()
+			} as QueryRequest) >> page
+			0 * client._
+			items*.id == ['first']
+	}
+
+	def 'filtered take without a page limit starts small and widens after a miss'() {
+		given:
+			def requests = []
+			def pages = [
+				QueryResponse.builder().lastEvaluatedKey(first).build(),
+				QueryResponse.builder().items([second]).lastEvaluatedKey(second).build()
+			]
+
+		when:
+			def items = db.queryWithTake('orders', null, key, DynamoFilter.match('paid', true), 1)
+
+		then:
+			2 * client.query(_ as QueryRequest) >> { QueryRequest request ->
+				requests << request
+				pages.remove(0)
+			}
+			items*.id == ['second']
+			requests.first().limit() == 1
+			requests.last().limit() > 1
+			requests.last().exclusiveStartKey() == first
+	}
+
 	def 'list retains the page limit and follows a cursor even after an empty filtered page'() {
 		given:
 			def pages = [

@@ -17,6 +17,100 @@ class TransactionUSpec extends Specification {
 	def client = Mock(DynamoDbClient)
 	def dynamo = new DynamoDb(client)
 
+	def 'a single put uses PutItem and carries the same revision guard as a transaction'() {
+		given:
+			def item = new Item([id: 'one', v: version, amount: 10])
+			def put = TransactionItems.put('budgets', item, versioned).put()
+
+		when:
+			dynamo.putItem('budgets', item, versioned)
+
+		then:
+			1 * client.putItem({ PutItemRequest request ->
+				request.tableName() == 'budgets' && request.item() == put.item() &&
+					request.conditionExpression() == put.conditionExpression() &&
+					request.expressionAttributeNames() == put.expressionAttributeNames() &&
+					request.expressionAttributeValues() == put.expressionAttributeValues() &&
+					request.item().v.n() == stored
+			} as PutItemRequest) >> PutItemResponse.builder().build()
+			0 * client._
+
+		where:
+			version | versioned | stored
+			0       | true      | '1'
+			3       | true      | '4'
+			3       | false     | '3'
+	}
+
+	def 'plain items use one unconditional put and explicit transactions still use a transaction'() {
+		given:
+			def item = new DynamoMap(id: 'a', v: 42)
+
+		when:
+			dynamo.putItem('orders', item)
+			dynamo.transaction().put('orders', item).commit()
+
+		then:
+			1 * client.putItem({ PutItemRequest request ->
+				!request.conditionExpression() && !request.hasExpressionAttributeNames() &&
+					!request.hasExpressionAttributeValues() && request.item().v.n() == '42'
+			} as PutItemRequest)
+			1 * client.transactWriteItems(_ as TransactWriteItemsRequest)
+			0 * client._
+	}
+
+	def 'a single put retains the #code cancellation reason and the original failure'() {
+		given:
+			def failure = builder.message('rejected').requestId('request-1').statusCode(400).build()
+
+		when:
+			dynamo.putItem('budgets', new Item([id: 'one', v: 3, amount: 10]))
+
+		then:
+			1 * client.putItem(_ as PutItemRequest) >> { throw failure }
+			def error = thrown(TransactionCanceledException)
+			error.cancellationReasons()*.code() == [code]
+			error.message.contains(code)
+			error.requestId() == 'request-1'
+			error.statusCode() == 400
+			error.cause.is(failure)
+
+		where:
+			builder                                   | code
+			ConditionalCheckFailedException.builder() | 'ConditionalCheckFailed'
+			TransactionConflictException.builder()    | 'TransactionConflict'
+	}
+
+	def 'putItems keeps transaction batches including the final singleton'() {
+		given:
+			def sizes = []
+
+		when:
+			dynamo.putItems('orders', (1..26).collect { new DynamoMap(id: it) })
+
+		then:
+			2 * client.transactWriteItems(_ as TransactWriteItemsRequest) >> { TransactWriteItemsRequest request ->
+				sizes << request.transactItems().size()
+				TransactWriteItemsResponse.builder().build()
+			}
+			0 * client._
+			sizes == [25, 1]
+	}
+
+	def 'a single put propagates an uncertain response without retrying it'() {
+		given:
+			def failure = SdkClientException.create('Connection lost')
+
+		when:
+			dynamo.putItem('orders', new DynamoMap(id: 'one'))
+
+		then:
+			1 * client.putItem(_ as PutItemRequest) >> { throw failure }
+			0 * client._
+			def error = thrown(SdkClientException)
+			error.is(failure)
+	}
+
 	def 'one frozen request spans tables and retries without incrementing versions again'() {
 		given:
 		def item = new Item([id: 'one', v: 3, amount: 10])

@@ -1,6 +1,7 @@
 package it.grational.storage.dynamodb
 
 import groovy.transform.CompileStatic
+import groovy.transform.PackageScope
 import it.grational.storage.Storable
 import software.amazon.awssdk.services.dynamodb.model.*
 
@@ -8,6 +9,11 @@ import software.amazon.awssdk.services.dynamodb.model.*
 @CompileStatic
 class TransactionItems {
 	static TransactWriteItem put(String table, Storable item, boolean versioned) {
+		return TransactWriteItem.builder().put(preparePut(table, item, versioned)).build()
+	}
+
+	@PackageScope
+	static Put preparePut(String table, Storable item, boolean versioned) {
 		DynamoMapper mapper = item.impress(new DynamoMapper(), versioned) as DynamoMapper
 		def put = Put.builder().tableName(table)
 		if (mapper.hasVersion()) {
@@ -15,7 +21,7 @@ class TransactionItems {
 				.expressionAttributeNames(mapper.versionNames()).expressionAttributeValues(mapper.versionValues())
 			mapper.incrementVersion()
 		}
-		return TransactWriteItem.builder().put(put.item(mapper.storer(false)).build()).build()
+		return put.item(mapper.storer(false)).build()
 	}
 
 	static TransactWriteItem put(String table, Storable item, DynamoFilter condition) {
