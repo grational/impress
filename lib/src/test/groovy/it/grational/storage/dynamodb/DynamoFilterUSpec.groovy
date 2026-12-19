@@ -8,6 +8,26 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 
 class DynamoFilterUSpec extends Specification {
 
+	def 'combination and negation respect the outer operators of #expression'() {
+		given:
+			def filter = new DynamoFilter(expression, ['#s': 'status', '#or': 'name'],
+				[':a': AttributeValue.fromS('a'), ':b': AttributeValue.fromS('b'), ':and': AttributeValue.fromS('x')])
+			def expected = group ? "($expression)" : expression
+
+		expect:
+			filter.and(match('v', 1)).expression == "$expected AND #attr_v = :val_v"
+			filter.or(match('v', 1)).expression == "$expected OR #attr_v = :val_v"
+			filter.not().expression == "NOT $expected"
+
+		where:
+			expression                 | group
+			'#s = :a OR(#s = :b)'      | true
+			'(#s = :a)oR(#s = :b)'     | true
+			'(#s = :a)AND #s = :b'     | true
+			'(#s = :a OR #s = :b)'     | false
+			'#or = :and'               | false
+	}
+
 	def "Should be able to create 'match' filters for string values"() { // {{{
 		when:
 			def filter = match('status', 'ACTIVE')

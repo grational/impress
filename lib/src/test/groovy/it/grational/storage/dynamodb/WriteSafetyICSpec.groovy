@@ -96,6 +96,24 @@ class WriteSafetyICSpec extends Specification {
 			'putItem'    | TransactionCanceledException
 	}
 
+	def 'a compact OR cannot let a stale update overwrite a newer revision'() {
+		given:
+			db.createTable(table, 'id')
+			db.putItem(table, new DynamoMap(id: 'a', status: 'ACTIVE', v: 3, price: 100))
+			def active = new DynamoFilter('#s = :a OR(#s = :b)', ['#s': 'status'],
+				[':a': fromS('ACTIVE'), ':b': fromS('READY')])
+			def changes = new DynamoMapper().withVersion('v', 1, true).with('price', 45)
+
+		when:
+			db.transaction().update(table, key, changes, active).commit()
+
+		then:
+			thrown(TransactionCanceledException)
+			def stored = db.getItem(table, key).consistent().get()
+			stored.price == 100
+			stored.v == 3
+	}
+
 	def 'ordinary attributes and explicit conditions cannot override a stale revision'() {
 		given:
 			db.createTable(table, 'id')

@@ -5,6 +5,7 @@ import groovy.transform.ToString
 import groovy.transform.EqualsAndHashCode
 import groovy.transform.PackageScope
 import groovy.transform.CompileStatic
+import java.util.regex.Pattern
 import static it.grational.storage.dynamodb.NestedPathProcessor.*
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.*
@@ -23,6 +24,8 @@ import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.*
 @EqualsAndHashCode
 @CompileStatic
 class DynamoFilter {
+	private static final Pattern LOGICAL_TOKENS = Pattern.compile(/(?i)[()]|(?<![#:])\b(?:AND|OR|NOT)\b/)
+
 	// fields {{{
 	String expression
 	Map<String, String> expressionNames
@@ -444,12 +447,8 @@ class DynamoFilter {
 	 * Negates this filter condition
 	 */
 	DynamoFilter not() { // {{{
-		String expr = this.expression
-		String negated = needsGrouping(expr)
-			? "NOT (${expr})"
-			: "NOT ${expr}"
 		return new DynamoFilter (
-			negated,
+			'NOT ' + grouped(expression),
 			this.expressionNames,
 			this.expressionValues
 		)
@@ -485,8 +484,7 @@ class DynamoFilter {
 	) { // {{{
 		def bindings = new ExpressionBindings()
 		List<String> expressions = filters.collect { DynamoFilter filter ->
-			String expr = bindings.bind(filter)
-			needsGrouping(expr) || expr.startsWith('NOT ') ? '(' + expr + ')' : expr
+			grouped(bindings.bind(filter))
 		}
 		return bindings.filter(expressions.join(" $operator "))
 	} // }}}
@@ -503,8 +501,20 @@ class DynamoFilter {
 		return expressionValues
 	} // }}}
 
-	private static boolean needsGrouping(String expr) {
-		return (expr =~ /(?i)\s(?:AND|OR)\s/).find()
+	// Only outer operators change precedence. Parentheses can delimit them without spaces.
+	private static String grouped(String expression) {
+		def tokens = LOGICAL_TOKENS.matcher(expression)
+		int depth = 0
+		while (tokens.find()) {
+			String token = tokens.group()
+			if (token == '(')
+				depth++
+			else if (token == ')')
+				depth--
+			else if (depth == 0)
+				return '(' + expression + ')'
+		}
+		return expression
 	}
 
 }
