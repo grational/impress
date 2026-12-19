@@ -50,4 +50,34 @@ class TransactionItems {
 			update.expressionAttributeValues(bindings.values)
 		return TransactWriteItem.builder().update(update.build()).build()
 	}
+
+	/** A read-only action: the transaction commits only if the condition holds on that item. */
+	static TransactWriteItem check(String table, KeyFilter key, DynamoFilter condition) {
+		if (condition == null)
+			throw new IllegalArgumentException('A check needs a condition')
+		return conditionCheck(table, key.exactKey(), condition)
+	}
+
+	/**
+	 * Requires an existing item without advancing its revision. Revision zero accepts
+	 * a missing version field on that item.
+	 */
+	static TransactWriteItem check(String table, KeyFilter key, DynamoMapper revision, DynamoFilter condition) {
+		if (revision == null || !revision.hasVersion())
+			throw new IllegalArgumentException('A versioned check needs a mapper with a version field')
+		def target = key.exactKey()
+		def guard = revision.versionCheck(target.keySet().first())
+		return conditionCheck(table, target, condition != null ? condition.and(guard) : guard)
+	}
+
+	private static TransactWriteItem conditionCheck(String table, Map<String, AttributeValue> key, DynamoFilter condition) {
+		def bindings = new ExpressionBindings()
+		def check = ConditionCheck.builder().tableName(table).key(key)
+			.conditionExpression(bindings.bind(condition))
+		if (bindings.names)
+			check.expressionAttributeNames(bindings.names)
+		if (bindings.values)
+			check.expressionAttributeValues(bindings.values)
+		return TransactWriteItem.builder().conditionCheck(check.build()).build()
+	}
 }

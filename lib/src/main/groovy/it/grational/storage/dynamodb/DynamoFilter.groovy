@@ -49,6 +49,12 @@ class DynamoFilter {
 
 	// Static factory methods - for use with static imports
 
+	/** A key name is always literal, even if it contains dots or brackets. */
+	@PackageScope
+	static DynamoFilter itemExists(String keyName) {
+		return new DynamoFilter('attribute_exists(#pk)', ['#pk': keyName], [:])
+	}
+
 	/**
 	 * Creates a filter checking if an attribute is undefined (null or doesn't exist)
 	 */

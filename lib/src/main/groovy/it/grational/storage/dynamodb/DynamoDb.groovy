@@ -878,7 +878,7 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		def request = scanRequest(table, filter, fields, null, null, null, null, true)
 		List<Map<String, AttributeValue>> keys = []
 		client.scanPaginator(request).forEach { ScanResponse page -> keys.addAll(page.items()) }
-		def exists = new DynamoFilter('attribute_exists(#pk)', ['#pk': fields.first()], [:])
+		def exists = DynamoFilter.itemExists(fields.first())
 		return batchDelete(table, keys, filter ? exists.and(filter) : exists)
 	}
 

@@ -3,6 +3,7 @@ import it.grational.storage.DbMapper;
 import it.grational.storage.Storable;
 import it.grational.storage.dynamodb.DynamoDb;
 import it.grational.storage.dynamodb.DynamoDbMapper;
+import it.grational.storage.dynamodb.DynamoFilter;
 import it.grational.storage.dynamodb.DynamoMapper;
 import it.grational.storage.dynamodb.DynamoMap;
 import it.grational.storage.dynamodb.GetItemBuilder;
@@ -67,14 +68,21 @@ public final class Consumer implements DynamoStorable {
 		if (!changes.updateExpression().contains("REMOVE"))
 			throw new AssertionError("Java mapper chain lost the removal");
 
-		Transaction tx = db.transaction("replay").put("orders", new Order());
+		DynamoMapper revision = new DynamoMapper().withVersion("v", 0, true);
+		Transaction tx = db.transaction("replay").put("orders", new Order())
+			.check("accounts", KeyFilter.of("id", "sample"), DynamoFilter.match("active", true))
+			.check("prices", KeyFilter.of("id", "list"), revision);
 		tx.commit();
+		revision.remove("obsolete");
 		tx.commit();
 		if (writes.size() != 2 || writes.get(0) != writes.get(1))
 			throw new AssertionError("Frozen write or replay failed");
 		Map<String, AttributeValue> saved = writes.get(0).transactItems().get(0).put().item();
 		if (!saved.get("line").m().equals(mapped) || !"3".equals(saved.get("revision").n()))
 			throw new AssertionError("Portable parent or nested DynamoDB item was lost");
+		if (!writes.get(0).transactItems().get(1).conditionCheck().tableName().equals("accounts")
+				|| !writes.get(0).transactItems().get(2).conditionCheck().conditionExpression().contains("attribute_exists("))
+			throw new AssertionError("Transaction checks were lost");
 		System.out.println("Java " + java + ", Groovy " + GroovySystem.getVersion());
 	}
 }

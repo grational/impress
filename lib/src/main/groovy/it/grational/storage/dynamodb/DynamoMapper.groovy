@@ -332,7 +332,7 @@ class DynamoMapper implements DynamoDbMapper {
 
 	String versionCondition(boolean current = true) { // {{{
 		String check = versionName() + ' = ' + versionValue(current)
-		return new BigDecimal(vf.V2.n()).signum() == 0
+		return initialVersion()
 			? "attribute_not_exists(${versionName()}) OR $check" as String
 			: check
 	} // }}}
@@ -340,6 +340,19 @@ class DynamoMapper implements DynamoDbMapper {
 	@PackageScope
 	DynamoFilter versionGuard() {
 		return new DynamoFilter(versionCondition(), versionNames(), versionValues())
+	}
+
+	/** Unlike a write, a revision check must still find the item originally read. */
+	@PackageScope
+	DynamoFilter versionCheck(String keyName) {
+		if (pk != null || sk != null || map || removeAttributes)
+			throw new IllegalArgumentException('A check reads only the version field of its mapper')
+		def guard = versionGuard()
+		return initialVersion() ? DynamoFilter.itemExists(keyName).and(guard) : guard
+	}
+
+	private boolean initialVersion() {
+		return new BigDecimal(vf.V2.n()).signum() == 0
 	}
 
 	private String versionName() { // {{{

@@ -196,6 +196,11 @@ the supplied content and uses the explicit condition, useful for restoring an ab
 record. A versioned put with a positive version requires a matching stored
 version. This prevents a stale write from restoring a deleted item.
 
+The development branch also supports [condition checks](docs/features.md#condition-checks).
+`check(table, key, condition)` tests another item without writing it.
+`check(table, key, revision)` requires that item to exist at the expected revision.
+These methods are unavailable in the 2.0.0 artifacts.
+
 Primary-key reads opt in to strong consistency with
 `dynamo.getItem(table, key, type).consistent().get()`. Default reads are unchanged.
 

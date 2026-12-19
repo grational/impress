@@ -462,6 +462,59 @@ tx.delete("journal", KeyFilter.of("id", "entry-1"), DynamoFilter.match("amount",
 tx.commit();
 ```
 
+### Condition Checks
+
+Use `check(table, key, condition)` when a write depends on another item that
+the transaction must leave untouched. DynamoDB evaluates the condition as a
+`ConditionCheck` in the same request as the writes. The check returns no data.
+If you also need to change the checked item, put the condition on that write
+instead. DynamoDB allows only one action per item in a transaction.
+
+```groovy
+// Debit the budget only while its account is active.
+dynamo.transaction(operationId)
+	.check('accounts', KeyFilter.of('id', 'account-1'), DynamoFilter.match('status', 'ACTIVE'))
+	.update('budgets', KeyFilter.of('id', 'budget-1'),
+		new DynamoMapper().with('amount', 90), DynamoFilter.match('amount', 100))
+	.commit()
+```
+
+If the account is not active, DynamoDB cancels the whole transaction. The
+`TransactionCanceledException` reports `ConditionalCheckFailed` for the check
+and leaves the budget at 100.
+
+`check(table, key, revision)` requires an existing item at the revision you
+read. Revision zero accepts either a stored zero or a missing version field
+on an existing item. If the item was deleted, the check fails even at zero.
+The check never increments the revision. Supply only the version in the mapper.
+Extra fields, key assignments and pending removals are rejected at `commit()`.
+
+```groovy
+// Price the order only if the price list is still at the version read.
+def read = new DynamoMapper().withVersion('v', priceList.v, true)
+dynamo.transaction(operationId)
+	.check('price_lists', KeyFilter.of('id', 'list-1'), read)
+	.put('orders', order)
+	.commit()
+```
+
+Use `check(table, key, revision, condition)` to require both the revision and
+an additional condition. To require an absent item explicitly, use a plain
+check on the partition key, such as `check('orders', key, DynamoFilter.undefined('id'))`
+when the partition key is `id`.
+
+The same methods are available from Java.
+
+```java
+DynamoMapper read = new DynamoMapper().withVersion("v", priceListVersion, true);
+DynamoMapper changes = new DynamoMapper().with("amount", 90);
+Transaction tx = dynamo.transaction(operationId);
+tx.check("accounts", KeyFilter.of("id", "account-1"), DynamoFilter.match("status", "ACTIVE"));
+tx.check("price_lists", KeyFilter.of("id", "list-1"), read);
+tx.update("budgets", KeyFilter.of("id", "budget-1"), changes, DynamoFilter.match("amount", 100));
+tx.commit();
+```
+
 ### Where Atomicity Comes From
 
 `Transaction` converts the actions to `TransactWriteItem` objects and sends one
@@ -523,6 +576,7 @@ An empty transaction commits without a network request.
 ### Limits And Read Visibility
 
 - Impress rejects more than 100 actions without splitting the transaction.
+  Condition checks count as actions.
 - At most 4 megabytes of aggregate item data, validated by DynamoDB, plus its
   other item and expression limits.
 - Tables must be in the same Amazon Web Services (AWS) account and Region.
@@ -544,5 +598,5 @@ and [write request constraints](https://docs.aws.amazon.com/amazondynamodb/lates
 `TransactionUSpec` checks request freezing, replay after a connection error,
 conditions, and rejection of more than 100 actions. `TransactionICSpec` checks
 against DynamoDB Local that a failed condition leaves both tables unchanged,
-that successful replay does not reapply conditions, and that an oversized
-request writes nothing.
+that a deleted item fails a revision check even at zero, that successful
+replay does not reapply conditions, and that an oversized request writes nothing.

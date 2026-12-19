@@ -40,6 +40,8 @@ class RequestSafetyUSpec extends Specification {
 				{ store, range -> store.getItem('items', range).get() },
 				{ store, range -> store.removeAttributes('items', range, 'name') },
 				{ store, range -> store.transaction().delete('items', range, match('age', 1)).commit() },
+				{ store, range -> store.transaction().check('items', range, match('age', 1)).commit() },
+				{ store, range -> store.transaction().check('items', range, new DynamoMapper().withVersion('v', 0, true)).commit() },
 				{ store, range -> store.transaction().update('items', range, new DynamoMapper().with('age', 1), match('age', 2)).commit() }
 			]
 	}
