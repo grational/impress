@@ -98,6 +98,85 @@ class TransactionUSpec extends Specification {
 		1 * client.getItem({ !it.consistentRead() } as GetItemRequest) >> GetItemResponse.builder().build()
 	}
 
+	def 'a check adds a read-only condition on another item to the same request'() {
+		when:
+		dynamo.transaction('debit')
+			.check('accounts', KeyFilter.of('id', 'account-1'), DynamoFilter.match('status', 'ACTIVE'))
+			.update('budgets', KeyFilter.of('id', 'budget-1'), new DynamoMapper().with('amount', 90), DynamoFilter.match('amount', 100))
+			.commit()
+
+		then:
+		1 * client.transactWriteItems({ TransactWriteItemsRequest request ->
+			def check = request.transactItems()[0].conditionCheck()
+			request.transactItems()[0].put() == null && request.transactItems()[0].update() == null &&
+				check.tableName() == 'accounts' &&
+				check.key() == [id: AttributeValue.fromS('account-1')] &&
+				check.conditionExpression() == '#attr_status = :val_status' &&
+				check.expressionAttributeNames() == ['#attr_status': 'status'] &&
+				check.expressionAttributeValues() == [':val_status': AttributeValue.fromS('ACTIVE')] &&
+				request.transactItems()[1].update().tableName() == 'budgets'
+		} as TransactWriteItemsRequest) >> TransactWriteItemsResponse.builder().build()
+	}
+
+	def 'a versioned check requires revision #revision without advancing it'() {
+		given:
+		def read = new DynamoMapper().withVersion('v', revision, true)
+
+		when:
+		dynamo.transaction('priced')
+			.check('price_lists', KeyFilter.of('id', 'list-1'), read)
+			.check('price_lists', KeyFilter.of('id', 'list-2'), read, DynamoFilter.match('currency', 'EUR'))
+			.commit()
+
+		then:
+		1 * client.transactWriteItems({ TransactWriteItemsRequest request ->
+			def versionOnly = request.transactItems()[0].conditionCheck()
+			def withCondition = request.transactItems()[1].conditionCheck()
+			versionOnly.conditionExpression() == expected &&
+				versionOnly.expressionAttributeNames() == ['#v': 'v'] &&
+				versionOnly.expressionAttributeValues() == [':current_v': AttributeValue.fromN(revision.toString())] &&
+				withCondition.conditionExpression() == combined &&
+				withCondition.expressionAttributeValues().keySet() == [':val_currency', ':current_v'] as Set
+		} as TransactWriteItemsRequest) >> TransactWriteItemsResponse.builder().build()
+		read.version() == [v: AttributeValue.fromN(revision.toString())]
+
+		where:
+		revision | expected                                      | combined
+		7        | '#v = :current_v'                             | '#attr_currency = :val_currency AND #v = :current_v'
+		0        | 'attribute_not_exists(#v) OR #v = :current_v' | '#attr_currency = :val_currency AND (attribute_not_exists(#v) OR #v = :current_v)'
+	}
+
+	def 'a versioned check is refused at commit with #reason'() {
+		when:
+		dynamo.transaction('invalid').check('accounts', KeyFilter.of('id', 'account-1'), revision, null).commit()
+
+		then:
+		def error = thrown(IllegalArgumentException)
+		error.message == message
+		0 * client.transactWriteItems(_ as TransactWriteItemsRequest)
+
+		where:
+		reason                      | revision                                                            || message
+		'a mapper without version'  | new DynamoMapper().with('status', 'ACTIVE')                         || 'A versioned check needs a mapper with a version field'
+		'fields beside the version' | new DynamoMapper().withVersion('v', 3, true).with('status', 'ACTIVE') || 'A check reads only the version field of its mapper'
+	}
+
+	def 'a check without a condition is refused at commit'() {
+		when:
+		checkWithoutCondition(dynamo).commit()
+
+		then:
+		def error = thrown(IllegalArgumentException)
+		error.message == 'A check needs a condition'
+		0 * client.transactWriteItems(_ as TransactWriteItemsRequest)
+	}
+
+	// Static compilation picks the overload that takes a filter, as a Java caller would.
+	@groovy.transform.CompileStatic
+	private static Transaction checkWithoutCondition(DynamoDb dynamo) {
+		return dynamo.transaction('invalid').check('accounts', KeyFilter.of('id', 'account-1'), (DynamoFilter) null)
+	}
+
 	def 'delete and attribute removal carry their conditions in the same transaction'() {
 		when:
 		dynamo.transaction('repair')

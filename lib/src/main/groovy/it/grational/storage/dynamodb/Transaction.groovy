@@ -43,6 +43,16 @@ class Transaction {
 		add { TransactionItems.update(table, key, changes, condition) }
 	}
 
+	/** Requires the condition on an item that the transaction does not write. */
+	Transaction check(String table, KeyFilter key, DynamoFilter condition) {
+		add { TransactionItems.check(table, key, condition) }
+	}
+
+	/** Requires the revision marked in the mapper, and the condition if given, without advancing it. */
+	Transaction check(String table, KeyFilter key, DynamoMapper revision, DynamoFilter condition = null) {
+		add { TransactionItems.check(table, key, revision, condition) }
+	}
+
 	private Transaction add(Closure<TransactWriteItem> action) {
 		if (frozen)
 			throw new IllegalStateException('A submitted transaction cannot be changed')

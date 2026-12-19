@@ -109,6 +109,24 @@ public final class JavaCompatibilityFixture {
 		db.transaction().update(table, key, new DynamoMapper().with("score", 3), DynamoFilter.match("score", 2)).commit();
 	}
 
+	/** Debits a budget only while its account is active and its price list is at the version read. */
+	public static void debitWhileActive(
+		DynamoDb db,
+		String accounts,
+		String priceLists,
+		String budgets,
+		int priceListVersion
+	) {
+		DynamoMapper read = new DynamoMapper().withVersion("v", priceListVersion, true);
+		DynamoMapper changes = new DynamoMapper();
+		changes.with("amount", 90);
+		Transaction tx = db.transaction();
+		tx.check(accounts, KeyFilter.of("id", "account-1"), DynamoFilter.match("status", "ACTIVE"));
+		tx.check(priceLists, KeyFilter.of("id", "list-1"), read);
+		tx.update(budgets, KeyFilter.of("id", "budget-1"), changes, DynamoFilter.match("amount", 100));
+		tx.commit();
+	}
+
 	public static List<JavaBean> latest(DynamoDb db, KeyFilter key) {
 		return db.query("orders", key, JavaBean.class)
 			.backward()

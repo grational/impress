@@ -462,6 +462,51 @@ tx.delete("journal", KeyFilter.of("id", "entry-1"), DynamoFilter.match("amount",
 tx.commit();
 ```
 
+### Condition Checks
+
+`check(table, key, condition)` adds a read-only action: the transaction commits
+only if the condition holds on that item, and nothing is written to it. It maps
+to a DynamoDB `ConditionCheck`. Use it when a write depends on the state of an
+item that the transaction must not change.
+
+```groovy
+// Debit the budget only while its account is active.
+dynamo.transaction(operationId)
+	.check('accounts', KeyFilter.of('id', 'account-1'), DynamoFilter.match('status', 'ACTIVE'))
+	.update('budgets', KeyFilter.of('id', 'budget-1'),
+		new DynamoMapper().with('amount', 90), DynamoFilter.match('amount', 100))
+	.commit()
+```
+
+If the account is not active, DynamoDB cancels the whole transaction. The
+`TransactionCanceledException` reports `ConditionalCheckFailed` for the check
+and leaves the budget at 100.
+
+`check(table, key, revision, condition)` requires the revision marked in a
+mapper, with the same rules as a versioned `update`: version zero also accepts
+an absent version field. The condition is optional and the revision is never
+advanced. The mapper may carry only the version field.
+
+```groovy
+// Price the order only if the price list is still at the version read.
+def read = new DynamoMapper().withVersion('v', priceList.v, true)
+dynamo.transaction(operationId)
+	.check('price_lists', KeyFilter.of('id', 'list-1'), read)
+	.put('orders', order)
+	.commit()
+```
+
+From Java, pass the condition explicitly or use the three-argument versioned check.
+
+```java
+DynamoMapper read = new DynamoMapper().withVersion("v", priceListVersion, true);
+Transaction tx = dynamo.transaction(operationId);
+tx.check("accounts", KeyFilter.of("id", "account-1"), DynamoFilter.match("status", "ACTIVE"));
+tx.check("price_lists", KeyFilter.of("id", "list-1"), read);
+tx.update("budgets", KeyFilter.of("id", "budget-1"), changes, DynamoFilter.match("amount", 100));
+tx.commit();
+```
+
 ### Where Atomicity Comes From
 
 `Transaction` converts the actions to `TransactWriteItem` objects and sends one
@@ -523,6 +568,7 @@ An empty transaction commits without a network request.
 ### Limits And Read Visibility
 
 - Impress rejects more than 100 actions without splitting the transaction.
+  Condition checks count as actions.
 - At most 4 megabytes of aggregate item data, validated by DynamoDB, plus its
   other item and expression limits.
 - Tables must be in the same Amazon Web Services (AWS) account and Region.
