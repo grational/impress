@@ -14,7 +14,7 @@ under `lib/build/g6`, `g5`, `g4` and `g3`.
 ./gradlew :lib:check -Pvariant=g3
 ```
 
-The default is Groovy 6. Each `:lib:check` runs the main suite on that
+Local builds default to Groovy 6. Each `:lib:check` runs the main suite on that
 variant's minimum Java version. It also runs `:lib:recordTest` on Java 17
 against the same library. Java records are covered on every variant.
 The extra Groovy record example requires Groovy 4 or later.
@@ -55,7 +55,7 @@ manual experiments and its tables are independent of the test suite.
 ## Release checks
 
 ```bash
-./tools/release-impress.sh --dry-run 2.1.0
+./tools/release-impress.sh --dry-run 2.0.0
 ```
 
 This checks all four tags against a temporary Maven repository. Each build
@@ -63,9 +63,10 @@ runs the checks before packaging. The independent Java project in
 `tools/consumer` then resolves the published dependency and checks Groovy,
 Java, mapping and transaction replay. The simulation creates no Git tags.
 
-JitPack passes the requested version through `-PjitpackVersion`. The requested
-tag selects the variant even when several tags point at the same commit.
-A conflicting `-Pvariant` or an unsupported release suffix fails the build.
+Pass the numeric version to the script. It appends the Groovy major version
+to every tag, including `2.0.0-g6` for Groovy 6. JitPack passes the requested
+tag through `-PjitpackVersion` to select the variant. A leading `v`, a missing
+or unsupported suffix, or a conflicting `-Pvariant` fails the release build.
 
 For a real release, run `./tools/release-impress.sh VERSION` from a clean
 `main` already pushed to `origin`. The script rejects existing tags and pushes

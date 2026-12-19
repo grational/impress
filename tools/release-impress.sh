@@ -13,21 +13,14 @@ if [[ ${1:-} == --dry-run || ${1:-} == -n ]]; then
 fi
 
 version=${1:-}
-version=${version#v}
 [[ $# == 1 && $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Usage: ${0##*/} [--dry-run] VERSION"
 cd "$(dirname "$0")/.."
 commit=$(git rev-parse HEAD)
 
-# The public names and the variants a client expects to resolve.
-variants=(
-	"v$version g6"
-	"v$version-g5 g5"
-	"v$version-g4 g4"
-	"v$version-g3 g3"
-)
+variants=(g6 g5 g4 g3)
 refs=()
-for entry in "${variants[@]}"; do
-	refs+=("refs/tags/${entry%% *}")
+for variant in "${variants[@]}"; do
+	refs+=("refs/tags/$version-$variant")
 done
 
 check_source() {
@@ -53,8 +46,8 @@ fi
 repository=$(mktemp -d)
 trap 'rm -rf -- "$repository"' EXIT
 push_specs=()
-for entry in "${variants[@]}"; do
-	read -r tag variant <<< "$entry"
+for variant in "${variants[@]}"; do
+	tag="$version-$variant"
 	echo "Checking $tag ($variant)"
 	./gradlew --project-cache-dir ".gradle/check-$variant" :lib:publishToMavenLocal \
 		"-PjitpackVersion=$tag" "-Dmaven.repo.local=$repository"

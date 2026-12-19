@@ -128,24 +128,26 @@ mapping, and `DynamoMap` as a standard `Map<String, Object>`.
 
 ## Compatibility
 
-Impress 2.1.0 adds [transaction condition checks](docs/features.md#condition-checks)
-and preserves the public methods of 2.0.0. When upgrading, review the
+Impress 2.0.0 includes [transaction condition checks](docs/features.md#condition-checks).
+When upgrading, review the
 [write safeguards](docs/features.md#updates), [revision rules](docs/features.md#optimistic-locking)
-and [Java conversions](docs/java.md#java-in-impress-210).
+and [Java conversions](docs/java.md#java-in-impress-200).
 
 Starting with 2.0, all variants come from the same commit. Choose the Groovy
 major version used by your application. The minimum Java version follows
 from that choice. A Java-only project can use any compatible row.
 
-| Groovy | Minimum Java | 2.1 tag | 2.0 tag |
-| --- | --- | --- | --- |
-| 6 | 17 | `v2.1.0` | `v2.0.0` |
-| 5 | 11 | `v2.1.0-g5` | `v2.0.0-g5` |
-| 4 | 8 | `v2.1.0-g4` | `v2.0.0-g4` |
-| 3 | 8 | `v2.1.0-g3` | `v2.0.0-g3` |
+| Groovy | Minimum Java | Release tag |
+| --- | --- | --- |
+| 6 | 17 | `2.0.0-g6` |
+| 5 | 11 | `2.0.0-g5` |
+| 4 | 8 | `2.0.0-g4` |
+| 3 | 8 | `2.0.0-g3` |
 
-The unsuffixed tag moves from Groovy 5 to Groovy 6. Applications staying
-on Groovy 5 should select `-g5`. If you implement `Storable`, `DbMapper` or
+Use the full tag, for example `com.github.grational:impress:2.0.0-g5` for
+Groovy 5. Dynamic selectors such as `latest.release` can switch Groovy versions.
+
+If you implement `Storable`, `DbMapper` or
 `DynamoStorable`, follow the [migration guide](docs/java.md#upgrading-from-13)
 before recompiling.
 The [release checks](docs/development.md#release-checks) run locally before
