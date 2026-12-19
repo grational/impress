@@ -128,23 +128,21 @@ mapping, and `DynamoMap` as a standard `Map<String, Object>`.
 
 ## Compatibility
 
-Impress 2.0.0 includes [typed Java reads and updates](docs/java.md#java-in-impress-200),
-[optimistic locking](docs/features.md#optimistic-locking) and
-[conditional bulk deletes](docs/features.md#deleting-items).
-If you downloaded the December 16 build before the tags were replaced,
-refresh the dependency in every build environment and recompile your application.
-For Gradle, run `./gradlew --refresh-dependencies build`.
+Impress 2.1.0 adds [transaction condition checks](docs/features.md#condition-checks)
+and preserves the public methods of 2.0.0. When upgrading, review the
+[write safeguards](docs/features.md#updates), [revision rules](docs/features.md#optimistic-locking)
+and [Java conversions](docs/java.md#java-in-impress-210).
 
 Starting with 2.0, all variants come from the same commit. Choose the Groovy
 major version used by your application. The minimum Java version follows
 from that choice. A Java-only project can use any compatible row.
 
-| Groovy | Minimum Java for 2.0 | 2.0 tag | Previous tag |
+| Groovy | Minimum Java | 2.1 tag | 2.0 tag |
 | --- | --- | --- | --- |
-| 6 | 17 | `v2.0.0` | — |
-| 5 | 11 | `v2.0.0-g5` | `v1.3.0` |
-| 4 | 8 | `v2.0.0-g4` | `v1.3.0-g4` |
-| 3 | 8 | `v2.0.0-g3` | `v1.3.0-j8g3` |
+| 6 | 17 | `v2.1.0` | `v2.0.0` |
+| 5 | 11 | `v2.1.0-g5` | `v2.0.0-g5` |
+| 4 | 8 | `v2.1.0-g4` | `v2.0.0-g4` |
+| 3 | 8 | `v2.1.0-g3` | `v2.0.0-g3` |
 
 The unsuffixed tag moves from Groovy 5 to Groovy 6. Applications staying
 on Groovy 5 should select `-g5`. If you implement `Storable`, `DbMapper` or
@@ -196,10 +194,9 @@ the supplied content and uses the explicit condition, useful for restoring an ab
 record. A versioned put with a positive version requires a matching stored
 version. This prevents a stale write from restoring a deleted item.
 
-The development branch also supports [condition checks](docs/features.md#condition-checks).
 `check(table, key, condition)` tests another item without writing it.
 `check(table, key, revision)` requires that item to exist at the expected revision.
-These methods are unavailable in the 2.0.0 artifacts.
+See [condition checks](docs/features.md#condition-checks) for Java and Groovy examples.
 
 Primary-key reads opt in to strong consistency with
 `dynamo.getItem(table, key, type).consistent().get()`. Default reads are unchanged.

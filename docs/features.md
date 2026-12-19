@@ -263,6 +263,13 @@ writing a custom filter, supply every placeholder it references.
 
 ## Key Conditions
 
+Table and index keys are top-level attributes. In `KeyFilter`, pass the
+literal name, for example `KeyFilter.of("customer.id", "one", "event.id", "two")`.
+The same applies to a sort-key range such as `greater("event.id", "two")`
+used in a key condition. A general document filter still treats a dot as
+a path separator. Use `undefined("customer\\.id")` to test absence of the
+literal key in a plain transaction check.
+
 Exact partition key:
 
 ```groovy
@@ -297,6 +304,13 @@ dynamo.getItem('users', KeyFilter.of('id', 'user-1'))
 Projection works on get, query, and scan builders.
 
 ## Updates
+
+An empty update raises `IllegalArgumentException` before Impress submits a
+write. Removing attributes alone requires an existing item. If the item
+is missing, `removeAttributes` and removal-only `updateItem` calls raise
+`ConditionalCheckFailedException`. A removal-only action in a transaction
+cancels the transaction. An update that also sets values can still create
+an item when its conditions allow creation.
 
 Save an item:
 
@@ -386,8 +400,15 @@ Initialize new items with revision zero. Zero allows an absent revision
 or an existing zero. A nonzero revision must already exist and match,
 including on ordinary `putItem`, `putItems` and `updateItem` calls.
 Passing a null revision to `withVersion` with versioning enabled raises
-`IllegalArgumentException`. A partial read that omitted the revision
-cannot establish which revision the caller edited.
+`IllegalArgumentException`. A mapper can refresh the value of its marked
+revision. Marking a different revision field on the same mapper raises
+`IllegalArgumentException` and keeps the original marker.
+
+Include `v` when projecting a `Dynable` for a versioned edit. If a
+projection or index query returns no revision, the object is readable
+but a versioned write rejects its unknown revision. Reload it from the
+base table before editing. A full base-table read of a legacy item
+without `v` still starts at zero.
 
 Nested versions are data inside the root item. They do not create extra
 conditions or increments. Use `withItem(key, item, versioned)` and

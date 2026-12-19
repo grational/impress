@@ -55,7 +55,7 @@ manual experiments and its tables are independent of the test suite.
 ## Release checks
 
 ```bash
-./tools/release-impress.sh --dry-run 2.0.0
+./tools/release-impress.sh --dry-run 2.1.0
 ```
 
 This checks all four tags against a temporary Maven repository. Each build

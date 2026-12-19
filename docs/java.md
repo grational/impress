@@ -1,5 +1,19 @@
 # Java Guide
 
+## Java in Impress 2.1.0
+
+Use [transaction checks](features.md#condition-checks) to make a write
+depend on another item without modifying that item. For versioned edits,
+include the revision in every projection. A primitive numeric field in
+your own record or JavaBean can otherwise default to zero.
+
+For JavaBeans and records, Impress converts values of `Map<String, Integer>`
+and nested types such as `Map<String, List<Integer>>` recursively.
+Map keys are strings. An invalid number identifies the field and map key
+in the exception. Floating-point conversions reject overflow to infinity
+and underflow from a nonzero number to zero. Use `BigDecimal` when exact
+decimal precision matters.
+
 ## Java in Impress 2.0.0
 
 | What the application needs | How to express it |
