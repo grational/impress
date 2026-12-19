@@ -300,72 +300,39 @@ class KeyFilterUSpec extends Specification {
 			[ bin1: fromB(sdkBytes), bin2: fromB(sdkBytes) ] || new KeyFilter(bin2: fromB(sdkBytes))
 	} // }}}
 
-	def "Should handle nested field paths in condition expression"() { // {{{
-		when:
-			KeyFilter dk = new KeyFilter('user.profile.id', 'ABC123')
+	def 'a partition key named #name binds as one literal attribute'() {
+		given:
+			def key = new KeyFilter(name, 'ABC123')
 
-		then:
-			dk.condition() == "#user.#profile.#id = :userprofileid"
-			dk.conditionNames() == [
-				'#user': 'user',
-				'#profile': 'profile',
-				'#id': 'id'
-			]
-			dk.conditionValues() == [':userprofileid': fromS('ABC123')]
-	} // }}}
+		expect:
+			key.condition() == "#$token = :$token"
+			key.conditionNames() == [("#$token".toString()): name]
+			key.conditionValues() == [(":$token".toString()): fromS('ABC123')]
+			key.toMap() == [(name): fromS('ABC123')]
 
-	def "Should handle nested field paths in composite keys"() { // {{{
-		when:
-			KeyFilter dk = new KeyFilter(
-				'user.id', 'USER001',
-				'user.group.name', 'ADMIN'
-			)
+		where:
+			name                              | token
+			'user.profile.id'                 | 'userprofileid'
+			'data.user.profile.contact.email' | 'datauserprofilecontactemail'
+			'user-data.custom_field'          | 'userdatacustom_field'
+			'field[3]'                        | 'field3'
+	}
 
-		then:
-			dk.condition() == "#user.#id = :userid AND #attr_user.#attr_group.#attr_name = :val_usergroupname"
-			dk.conditionNames().size() == 5  // user, id, attr_user, attr_group, attr_name  
-			dk.conditionNames() == [
-				'#user': 'user',
-				'#id': 'id',
-				'#attr_user': 'user',
-				'#attr_group': 'group',
-				'#attr_name': 'name'
-			]
-			dk.conditionValues() == [
-				':userid': fromS('USER001'),
-				':val_usergroupname': fromS('ADMIN')
-			]
-	} // }}}
+	def 'exact composite keys keep punctuation in names including when aliases collide'() {
+		given:
+			def key = new KeyFilter('user.id', 'USER001', 'user.group.name', 'ADMIN')
+			def map = ['user.id': fromS('USER001'), 'user.group.name': fromS('ADMIN')]
+			def collision = KeyFilter.of(['a.b': fromS('x'), ab: fromS('y')])
 
-	def "Should handle deeply nested field paths"() { // {{{
-		when:
-			KeyFilter dk = new KeyFilter('data.user.profile.contact.email', 'test@example.com')
-
-		then:
-			dk.condition() == "#data.#user.#profile.#contact.#email = :datauserprofilecontactemail"
-			dk.conditionNames().size() == 5
-			dk.conditionNames() == [
-				'#data': 'data',
-				'#user': 'user',
-				'#profile': 'profile',
-				'#contact': 'contact',
-				'#email': 'email'
-			]
-			dk.conditionValues() == [':datauserprofilecontactemail': fromS('test@example.com')]
-	} // }}}
-	
-	def "Should handle special characters in path segments"() { // {{{
-		when:
-			KeyFilter dk = new KeyFilter('user-data.custom_field', 'value')
-
-		then:
-			dk.condition() == "#userdata.#custom_field = :userdatacustom_field"
-			dk.conditionNames() == [
-				'#userdata': 'user-data',
-				'#custom_field': 'custom_field'
-			]
-			dk.conditionValues() == [':userdatacustom_field': fromS('value')]
-	} // }}}
+		expect:
+			key.condition() == '#userid = :userid AND #attr_usergroupname = :val_usergroupname'
+			key.conditionNames() == ['#userid': 'user.id', '#attr_usergroupname': 'user.group.name']
+			key.conditionValues() == [':userid': fromS('USER001'), ':val_usergroupname': fromS('ADMIN')]
+			key.toMap() == map
+			KeyFilter.of(map).conditionNames().values().toList() == map.keySet().toList()
+			collision.conditionNames() == ['#ab': 'a.b', '#ab_1': 'ab']
+			collision.conditionValues() == [':ab': fromS('x'), ':ab_1': fromS('y')]
+	}
 
 	def "Should handle binary data in condition expressions"() { // {{{
 		when:
@@ -379,43 +346,20 @@ class KeyFilterUSpec extends Specification {
 			dk.conditionValues() == [':binary_data': fromB(sdkBytes)]
 	} // }}}
 
-	def "Should handle binary data in nested field paths"() { // {{{
-		when:
-			KeyFilter dk = new KeyFilter('user.profile.image', sdkBytes)
+	def 'binary keys keep dotted attribute names in both positions'() {
+		given:
+			def single = new KeyFilter('user.profile.image', sdkBytes)
+			def composite = new KeyFilter('user.id', 'USER001', 'user.profile.image', sdkBytes)
 
-		then:
-			dk.condition() == "#user.#profile.#image = :userprofileimage"
-			dk.conditionNames() == [
-				'#user': 'user',
-				'#profile': 'profile',
-				'#image': 'image'
-			]
-			dk.conditionValues() == [':userprofileimage': fromB(sdkBytes)]
-	} // }}}
-
-	def "Should handle binary data in composite keys with nested paths"() { // {{{
-		when:
-			KeyFilter dk = new KeyFilter (
-				'user.id', 'USER001',
-				'user.profile.image',
-				sdkBytes
-			)
-
-		then:
-			dk.condition() == "#user.#id = :userid AND #attr_user.#attr_profile.#attr_image = :val_userprofileimage"
-			dk.conditionNames().size() == 5  // user, id, attr_user, attr_profile, attr_image
-			dk.conditionNames() == [
-				'#user': 'user',
-				'#id': 'id',
-				'#attr_user': 'user',
-				'#attr_profile': 'profile', 
-				'#attr_image': 'image'
-			]
-			dk.conditionValues() == [
-				':userid': fromS('USER001'),
-				':val_userprofileimage': fromB(sdkBytes)
-			]
-	} // }}}
+		expect:
+			single.condition() == '#userprofileimage = :userprofileimage'
+			single.conditionNames() == ['#userprofileimage': 'user.profile.image']
+			single.conditionValues() == [':userprofileimage': fromB(sdkBytes)]
+			composite.condition() == '#userid = :userid AND #attr_userprofileimage = :val_userprofileimage'
+			composite.conditionNames() == ['#userid': 'user.id', '#attr_userprofileimage': 'user.profile.image']
+			composite.conditionValues() == [':userid': fromS('USER001'), ':val_userprofileimage': fromB(sdkBytes)]
+			composite.toMap() == ['user.id': fromS('USER001'), 'user.profile.image': fromB(sdkBytes)]
+	}
 
 	// Sort Key Range Condition Tests
 
@@ -661,7 +605,7 @@ class KeyFilterUSpec extends Specification {
 			km.conditionValues().size() == 4  // userId + timestamp + status + priority
 	} // }}}
 
-	def "Should handle nested field paths in sort key ranges"() { // {{{
+	def "Should use literal names in sort key ranges without changing the source filter"() { // {{{
 		given:
 			def sortFilter = greater('user.stats.score', 1000)
 
@@ -669,15 +613,14 @@ class KeyFilterUSpec extends Specification {
 			KeyFilter km = KeyFilter.of('gameId', 12345, sortFilter)
 
 		then:
-			km.condition() == "#gameId = :gameId AND #attr_user.#attr_stats.#attr_score > :val_userstatsscore"
+			km.condition() == "#gameId = :gameId AND #attr_userstatsscore > :val_userstatsscore"
 		and:
 			km.conditionNames() == [
 				'#gameId': 'gameId',
-				'#attr_user': 'user',
-				'#attr_stats': 'stats', 
-				'#attr_score': 'score'
+				'#attr_userstatsscore': 'user.stats.score'
 			]
 		and:
+			sortFilter.expression == '#attr_user.#attr_stats.#attr_score > :val_userstatsscore'
 			km.conditionValues() == [
 				':gameId': fromN('12345'),
 				':val_userstatsscore': fromN('1000')

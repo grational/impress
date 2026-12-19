@@ -117,8 +117,9 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 	) {
 		def bindings = new ExpressionBindings()
 		def request = UpdateItemRequest.builder().tableName(table).key(key)
-		if (mapper.hasVersion())
-			request.conditionExpression(bindings.bind(mapper.versionGuard()))
+		def guard = mapper.updateGuard(key)
+		if (guard != null)
+			request.conditionExpression(bindings.bind(guard))
 		request.updateExpression(mapper.renderUpdate(bindings, true, literal))
 		if (bindings.names)
 			request.expressionAttributeNames(bindings.names)
@@ -167,10 +168,10 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 
 		Map<String, AttributeValue> item = response.item()
 		Map<String, Object> builder = new DynamoMapper(item).builder()
-		return instantiate(type, builder)
+		return instantiate(type, builder, !!fields)
 	} // }}}
 
-	private <T> T instantiate(Class<T> type, Map<String, Object> data) {
+	private <T> T instantiate(Class<T> type, Map<String, Object> data, boolean partial = false) {
 		// A declared map constructor owns reconstruction. Groovy's implicit
 		// property assignment would leave typed list elements as raw maps.
 		boolean acceptsMap = type == DynamoMap || type.declaredConstructors.any {
@@ -179,8 +180,10 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		}
 		T instance = acceptsMap ? type.newInstance(data) : instantiateFallback(type, data)
 
-		if (instance instanceof Dynable)
-			(instance as Dynable).loadVersion(data)
+		if (instance instanceof Dynable) {
+			// A projection may hide a stored revision. Only a full legacy read can default to zero.
+			(instance as Dynable).loadVersion(partial && !data.containsKey('v') ? [v: null] : data)
+		}
 
 		return instance
 	}
@@ -238,12 +241,19 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		if (value instanceof Map && concreteStorable(target))
 			return instantiate(target, value)
 
-		if (value instanceof Collection && declared instanceof ParameterizedType &&
-			Iterable.isAssignableFrom(target)) {
-			Type element = declared.actualTypeArguments[0]
-			Type raw = element instanceof ParameterizedType ? element.rawType : element
-			if (raw instanceof Class) {
-				def items = value.collect { convertValue(it, raw, element, field) }
+		if (declared instanceof ParameterizedType) {
+			Type[] types = declared.actualTypeArguments
+			if (value instanceof Map && Map.isAssignableFrom(target) && types.length == 2) {
+				if (types[0] instanceof Class && !types[0].isAssignableFrom(String))
+					throw new IllegalArgumentException("Field $field requires string map keys")
+				if (types[1] == Object)
+					return value
+				return value.collectEntries { key, entry ->
+					[key, convertElement(entry, types[1], "${field}.${key}")]
+				}
+			}
+			if (value instanceof Collection && Iterable.isAssignableFrom(target)) {
+				def items = value.collect { convertElement(it, types[0], field) }
 				return Set.isAssignableFrom(target) ? new LinkedHashSet(items) : items
 			}
 		}
@@ -267,6 +277,11 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 		return value
 	}
 
+	private Object convertElement(Object value, Type declared, String field) {
+		Type raw = declared instanceof ParameterizedType ? declared.rawType : declared
+		return raw instanceof Class ? convertValue(value, (Class) raw, declared, field) : value
+	}
+
 	private static boolean concreteStorable(Class type) {
 		return Storable.isAssignableFrom(type) && !Modifier.isAbstract(type.modifiers)
 	}
@@ -281,13 +296,20 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 				case Long: return decimal.longValueExact()
 				case BigInteger: return decimal.toBigIntegerExact()
 				case BigDecimal: return decimal
-				case Float: return decimal.floatValue()
-				case Double: return decimal.doubleValue()
+				case Float: return finiteValue(decimal.floatValue(), decimal)
+				case Double: return finiteValue(decimal.doubleValue(), decimal)
 				default: return value
 			}
 		} catch (ArithmeticException error) {
 			throw new IllegalArgumentException("Field $field cannot be represented as ${target.simpleName}", error)
 		}
+	}
+
+	private static Number finiteValue(Number converted, BigDecimal original) {
+		double value = converted.doubleValue()
+		if (!Double.isFinite(value) || (value == 0d && original.signum() != 0))
+			throw new ArithmeticException('Floating-point value out of range')
+		return converted
 	}
 
 	private Class wrapPrimitive(Class type) {
@@ -483,7 +505,7 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 
 		List<T> items = response.items().collect { item ->
 			Map<String,Object> builder = new DynamoMapper(item).builder()
-			instantiate(type, builder)
+			instantiate(type, builder, fields || index)
 		}
 
 		return new PagedResult<T> (
@@ -1037,7 +1059,7 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 
 		List<T> items = response.items().collect { item ->
 			Map<String,Object> builder = new DynamoMapper(item).builder()
-			instantiate(type, builder)
+			instantiate(type, builder, !!projection)
 		}
 
 		return new PagedResult<T> (
@@ -1074,7 +1096,7 @@ class DynamoDb implements AutoCloseable, DynamicReads<DynamoMap> {
 			log.debug("Found {} items in scan page", response.count())
 			response.items().each { item ->
 				Map<String, Object> builder = new DynamoMapper(item).builder()
-				result << instantiate(type, builder)
+				result << instantiate(type, builder, !!projection)
 			}
 		}
 

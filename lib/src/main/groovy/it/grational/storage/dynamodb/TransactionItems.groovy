@@ -39,9 +39,12 @@ class TransactionItems {
 	}
 
 	static TransactWriteItem update(String table, KeyFilter key, DynamoMapper changes, DynamoFilter condition) {
+		if (condition == null)
+			throw new IllegalArgumentException('A transaction update needs a condition')
 		def bindings = new ExpressionBindings()
-		def guard = changes.hasVersion() ? condition.and(changes.versionGuard()) : condition
-		def update = Update.builder().tableName(table).key(key.exactKey())
+		def target = key.exactKey()
+		def guard = changes.updateGuard(target, condition)
+		def update = Update.builder().tableName(table).key(target)
 			.conditionExpression(bindings.bind(guard))
 			.updateExpression(changes.renderUpdate(bindings, true))
 		if (bindings.names)

@@ -9,7 +9,6 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue
 import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.*
 import software.amazon.awssdk.core.SdkBytes
 import static software.amazon.awssdk.core.SdkBytes.*
-import static it.grational.storage.dynamodb.DynamoFilter.*
 
 /**
  * Represents a key condition for DynamoDB operations.
@@ -54,6 +53,35 @@ class KeyFilter {
 	 */
 	private KeyFilter() {}
 
+	// Key attributes are always top-level. Continue accepting the escaped dot spelling.
+	private static String literalName(String name) {
+		return name.replace('\\.', '.')
+	}
+
+	private static DynamoFilter exactSort(String key, AttributeValue value) {
+		String name = literalName(key)
+		String suffix = safeValueName(name) ?: '_'
+		String ref = '#attr_' + suffix
+		String token = ':val_' + suffix
+		return new DynamoFilter(ref + ' = ' + token, [(ref): name], [(token): value])
+	}
+
+	/** Rebind document paths as single sort key names, without changing the caller's filter. */
+	private static DynamoFilter sortCondition(DynamoFilter filter) {
+		if (!filter.expression.contains('.') && !filter.expression.contains('['))
+			return filter.snapshot()
+		def bindings = new ExpressionBindings()
+		String expression = filter.expression.replaceAll(/#\w+(?:\.#\w+|\[\d+\])*/) { String path ->
+			String name = path.replaceAll(/#\w+/) { String ref ->
+				if (!filter.expressionNames.containsKey(ref))
+					throw new IllegalArgumentException("Unbound expression reference $ref")
+				filter.expressionNames[ref]
+			}
+			bindings.name('#attr_' + (safeValueName(name) ?: '_'), name)
+		}
+		return new DynamoFilter(expression, bindings.names, new LinkedHashMap<>(filter.expressionValues))
+	}
+
 	/**
 	 * Fluent builder for KeyFilter
 	 */
@@ -61,47 +89,39 @@ class KeyFilter {
 		private KeyFilter instance = new KeyFilter()
 
 		Builder partition(String k, String v) {
-			instance.map[k] = fromS(v)
+			instance.map[literalName(k)] = fromS(v)
 			return this
 		}
 
 		Builder partition(String k, Number v) {
-			instance.map[k] = fromN(v.toString())
+			instance.map[literalName(k)] = fromN(v.toString())
 			return this
 		}
 
 		Builder partition(String k, byte[] v) {
-			instance.map[k] = fromB(fromByteArray(v))
+			instance.map[literalName(k)] = fromB(fromByteArray(v))
 			return this
 		}
 
 		Builder partition(String k, SdkBytes v) {
-			instance.map[k] = fromB(v)
+			instance.map[literalName(k)] = fromB(v)
 			return this
 		}
 
 		Builder sort(String k, String v) {
-			instance.sortFilter = Optional.of(match(k, v))
-			return this
+			return sort(exactSort(k, fromS(v)))
 		}
 
 		Builder sort(String k, Number v) {
-			instance.sortFilter = Optional.of(match(k, v))
-			return this
+			return sort(exactSort(k, fromN(v.toString())))
 		}
 
 		Builder sort(String k, byte[] v) {
-			instance.sortFilter = Optional.of (
-				compare(k, '=', fromB(fromByteArray(v)))
-			)
-			return this
+			return sort(exactSort(k, fromB(fromByteArray(v))))
 		}
 
 		Builder sort(String k, SdkBytes v) {
-			instance.sortFilter = Optional.of (
-				compare(k, '=', fromB(v))
-			)
-			return this
+			return sort(exactSort(k, fromB(v)))
 		}
 
 		Builder sort(DynamoFilter filter) {
@@ -178,7 +198,7 @@ class KeyFilter {
 				"Unsupported key types: ${key}"
 			)
 		map = new LinkedHashMap<String, AttributeValue>(key)
-		this.sortFilter = Optional.of(sortFilter.snapshot())
+		this.sortFilter = Optional.of(sortCondition(sortFilter))
 	}
 
 	/**
@@ -188,7 +208,7 @@ class KeyFilter {
 	 * @param v The string value
 	 */
 	KeyFilter(String k, String v) {
-		map << [ (k): fromS(v) ]
+		map << [ (literalName(k)): fromS(v) ]
 	}
 
 	/**
@@ -198,7 +218,7 @@ class KeyFilter {
 	 * @param v The numeric value
 	 */
 	KeyFilter(String k, Number v) {
-		map << [ (k): fromN(v.toString()) ]
+		map << [ (literalName(k)): fromN(v.toString()) ]
 	}
 
 	/**
@@ -218,7 +238,7 @@ class KeyFilter {
 	 * @param v The binary value as SdkBytes
 	 */
 	KeyFilter(String k, SdkBytes v) {
-		map << [ (k): fromB(v) ]
+		map << [ (literalName(k)): fromB(v) ]
 	}
 
 	/**
@@ -230,8 +250,8 @@ class KeyFilter {
 	 * @param sv The sort key string value
 	 */
 	KeyFilter(String pk, String pv, String sk, String sv) {
-		map << [ (pk): fromS(pv) ]
-		sortFilter = Optional.of(match(sk, sv))
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromS(sv)))
 	}
 
 	/**
@@ -243,8 +263,8 @@ class KeyFilter {
 	 * @param sv The sort key numeric value
 	 */
 	KeyFilter(String pk, String pv, String sk, Number sv) {
-		map << [ (pk): fromS(pv) ]
-		sortFilter = Optional.of(match(sk, sv))
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromN(sv.toString())))
 	}
 
 	/**
@@ -256,10 +276,8 @@ class KeyFilter {
 	 * @param sv The sort key binary value as byte array
 	 */
 	KeyFilter(String pk, String pv, String sk, byte[] sv) {
-		map << [ (pk): fromS(pv) ]
-		sortFilter = Optional.of (
-			compare(sk, '=', fromB(fromByteArray(sv)))
-		)
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromB(fromByteArray(sv))))
 	}
 
 	/**
@@ -271,10 +289,8 @@ class KeyFilter {
 	 * @param sv The sort key binary value as SdkBytes
 	 */
 	KeyFilter(String pk, String pv, String sk, SdkBytes sv) {
-		map << [ (pk): fromS(pv) ]
-		sortFilter = Optional.of (
-			compare(sk, '=', fromB(sv))
-		)
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromB(sv)))
 	}
 
 	/**
@@ -286,8 +302,8 @@ class KeyFilter {
 	 * @param sv The sort key string value
 	 */
 	KeyFilter(String pk, Number pv, String sk, String sv) {
-		map << [ (pk): fromN(pv.toString()) ]
-		sortFilter = Optional.of(match(sk, sv))
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromS(sv)))
 	}
 
 	/**
@@ -299,8 +315,8 @@ class KeyFilter {
 	 * @param sv The sort key numeric value
 	 */
 	KeyFilter(String pk, Number pv, String sk, Number sv) {
-		map << [ (pk): fromN(pv.toString()) ]
-		sortFilter = Optional.of(match(sk, sv))
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromN(sv.toString())))
 	}
 
 	/**
@@ -312,10 +328,8 @@ class KeyFilter {
 	 * @param sv The sort key binary value as byte array
 	 */
 	KeyFilter(String pk, Number pv, String sk, byte[] sv) {
-		map << [ (pk): fromN(pv.toString()) ]
-		sortFilter = Optional.of (
-			compare(sk, '=', fromB(fromByteArray(sv)))
-		)
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromB(fromByteArray(sv))))
 	}
 
 	/**
@@ -327,10 +341,8 @@ class KeyFilter {
 	 * @param sv The sort key binary value as SdkBytes
 	 */
 	KeyFilter(String pk, Number pv, String sk, SdkBytes sv) {
-		map << [ (pk): fromN(pv.toString()) ]
-		sortFilter = Optional.of (
-			compare(sk, '=', fromB(sv))
-		)
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromB(sv)))
 	}
 
 	/**
@@ -342,8 +354,8 @@ class KeyFilter {
 	 * @param sv The sort key string value
 	 */
 	KeyFilter(String pk, byte[] pv, String sk, String sv) {
-		map << [ (pk): fromB(fromByteArray(pv)) ]
-		sortFilter = Optional.of(match(sk, sv))
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromS(sv)))
 	}
 
 	/**
@@ -355,8 +367,8 @@ class KeyFilter {
 	 * @param sv The sort key string value
 	 */
 	KeyFilter(String pk, SdkBytes pv, String sk, String sv) {
-		map << [ (pk): fromB(pv) ]
-		sortFilter = Optional.of(match(sk, sv))
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromS(sv)))
 	}
 
 	/**
@@ -368,8 +380,8 @@ class KeyFilter {
 	 * @param sv The sort key numeric value
 	 */
 	KeyFilter(String pk, byte[] pv, String sk, Number sv) {
-		map << [ (pk): fromB(fromByteArray(pv)) ]
-		sortFilter = Optional.of(match(sk, sv))
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromN(sv.toString())))
 	}
 
 	/**
@@ -381,8 +393,8 @@ class KeyFilter {
 	 * @param sv The sort key numeric value
 	 */
 	KeyFilter(String pk, SdkBytes pv, String sk, Number sv) {
-		map << [ (pk): fromB(pv) ]
-		sortFilter = Optional.of(match(sk, sv))
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromN(sv.toString())))
 	}
 
 	/**
@@ -394,10 +406,8 @@ class KeyFilter {
 	 * @param sv The sort key binary value as byte array
 	 */
 	KeyFilter(String pk, byte[] pv, String sk, byte[] sv) {
-		map << [ (pk): fromB(fromByteArray(pv)) ]
-		sortFilter = Optional.of (
-			compare(sk, '=', fromB(fromByteArray(sv)))
-		)
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromB(fromByteArray(sv))))
 	}
 
 	/**
@@ -409,10 +419,8 @@ class KeyFilter {
 	 * @param sv The sort key binary value as SdkBytes
 	 */
 	KeyFilter(String pk, SdkBytes pv, String sk, SdkBytes sv) {
-		map << [ (pk): fromB(pv) ]
-		sortFilter = Optional.of (
-			compare(sk, '=', fromB(sv))
-		)
+		this(pk, pv)
+		sortFilter = Optional.of(exactSort(sk, fromB(sv)))
 	}
 
 	/**
@@ -480,8 +488,9 @@ class KeyFilter {
 	DynamoFilter asFilter() {
 		def bindings = new ExpressionBindings()
 		List<String> terms = map.collect { String name, AttributeValue value ->
-			String ref = bindings.path(name)
-			String token = bindings.value(':' + (safeValueName(name) ?: '_'), value)
+			String suffix = safeValueName(name) ?: '_'
+			String ref = bindings.name('#' + suffix, name)
+			String token = bindings.value(':' + suffix, value)
 			ref + ' = ' + token
 		}
 		if (sortFilter.isPresent())
@@ -747,7 +756,7 @@ class KeyFilter {
 	 * @return A new KeyFilter instance with sort key filter support
 	 */
 	static KeyFilter of(String pk, String pv, DynamoFilter sortFilter) {
-		return new KeyFilter([(pk): fromS(pv)], sortFilter)
+		return new KeyFilter([(literalName(pk)): fromS(pv)], sortFilter)
 	}
 	
 	/**
@@ -759,7 +768,7 @@ class KeyFilter {
 	 * @return A new KeyFilter instance with sort key filter support
 	 */
 	static KeyFilter of(String pk, Number pv, DynamoFilter sortFilter) {
-		return new KeyFilter([(pk): fromN(pv.toString())], sortFilter)
+		return new KeyFilter([(literalName(pk)): fromN(pv.toString())], sortFilter)
 	}
 	
 	/**
@@ -771,7 +780,7 @@ class KeyFilter {
 	 * @return A new KeyFilter instance with sort key filter support
 	 */
 	static KeyFilter of(String pk, byte[] pv, DynamoFilter sortFilter) {
-		return new KeyFilter([(pk): fromB(fromByteArray(pv))], sortFilter)
+		return new KeyFilter([(literalName(pk)): fromB(fromByteArray(pv))], sortFilter)
 	}
 	
 	/**
@@ -783,6 +792,6 @@ class KeyFilter {
 	 * @return A new KeyFilter instance with sort key filter support
 	 */
 	static KeyFilter of(String pk, SdkBytes pv, DynamoFilter sortFilter) {
-		return new KeyFilter([(pk): fromB(pv)], sortFilter)
+		return new KeyFilter([(literalName(pk)): fromB(pv)], sortFilter)
 	}
 }

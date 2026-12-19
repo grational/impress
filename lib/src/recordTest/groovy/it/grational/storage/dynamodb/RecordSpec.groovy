@@ -7,6 +7,22 @@ import software.amazon.awssdk.services.dynamodb.model.GetItemResponse
 import spock.lang.Specification
 
 class RecordSpec extends Specification {
+	def 'a record converts nested map values and preserves explicit null entries'() {
+		given:
+			def db = new DynamoDb(Mock(DynamoDbClient))
+			def data = [scores: [first: [1.0G, 2.0G], last: null], members: [lead: [id: '1', name: 'Ada', score: 3G]]]
+
+		when:
+			def result = db.instantiate(JavaRecord.Results, data)
+
+		then:
+			result.scores().first[0] instanceof Integer
+			result.scores().containsKey('last')
+			result.scores().last == null
+			result.members().lead == new JavaRecord('1', 'Ada', 3L)
+			data.scores.first[0] instanceof BigDecimal
+	}
+
 	def 'records with one component receive only that field and preserve declared element types'() {
 		given:
 			def db = new DynamoDb(Mock(DynamoDbClient))

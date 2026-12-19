@@ -8,6 +8,54 @@ import spock.lang.Specification
 import static it.grational.storage.dynamodb.DynamoFilter.*
 
 class RequestSafetyUSpec extends Specification {
+	def 'an empty #operation is rejected before the write'() {
+		given:
+			def client = Mock(DynamoDbClient)
+			def db = new DynamoDb(client)
+			def key = KeyFilter.of('id', 'a')
+
+		when:
+			action(db, key)
+
+		then:
+			thrown(IllegalArgumentException)
+			0 * client._
+
+		where:
+			operation     | action
+			'update'      | { d, k -> d.updateItem('items', new DynamoMapper().with('id', 'a', FieldType.PARTITION_KEY)) }
+			'transaction' | { d, k -> d.transaction().update('items', k, new DynamoMapper(), match('v', 1)).commit() }
+			'removal'     | { d, k -> d.removeAttributes('items', k, '  ') }
+	}
+
+	def 'a distinct #marker cannot replace the marked revision'() {
+		given:
+			def revision = new DynamoMapper().withVersion('v', 1, true)
+
+		when:
+			mark(revision)
+
+		then:
+			thrown(IllegalArgumentException)
+			revision.version().keySet() == ['v'] as Set
+			revision.version().v.n() == '1'
+
+		where:
+			marker        | mark
+			'withVersion' | { m -> m.withVersion('fallback', 0, true) }
+			'number'      | { m -> m.with('fallback', 0, FieldType.VERSION) }
+			'string'      | { m -> m.with('fallback', '0', FieldType.VERSION) }
+			'existing'    | { m -> m.with('fallback', 0).markAsVersionField('fallback') }
+	}
+
+	def 'a mapper can refresh the same version and carry ordinary fields'() {
+		given:
+			def mapper = new DynamoMapper().withVersion('v', 1, true)
+
+		expect:
+			mapper.withVersion('v', 2, true).withVersion('other', 3, false).builder() == [v: 2, other: 3]
+	}
+
 	def 'key equality includes the partition and sort predicate and survives changes to the caller filter'() {
 		given:
 			def condition = greater('age', 1)

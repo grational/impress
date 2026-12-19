@@ -11,6 +11,8 @@ public record JavaRecord(
 	String name,
 	long score
 ) implements DynamoStorable {
+	public record Results(Map<String, List<Integer>> scores, Map<String, JavaRecord> members) {}
+
 	public record Scores(List<Integer> scores) implements DynamoStorable {
 		@Override
 		public DynamoDbMapper impress(DynamoDbMapper mapper, boolean versioned) {

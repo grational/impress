@@ -264,7 +264,7 @@ class DynamoMapper implements DynamoDbMapper {
 			case SORT_KEY:
 				sk = new Tuple2(k, fromS(s)); break
 			case VERSION:
-				vf = new Tuple2(k, fromN(s)); break
+				setRevision(k, fromN(s)); break
 			default:
 				map[k] = fromS(s)
 		}
@@ -288,7 +288,7 @@ class DynamoMapper implements DynamoDbMapper {
 				sk = new Tuple2(k, fromN(n.toString()))
 				break
 			case VERSION:
-				vf = new Tuple2(k, fromN(n.toString()))
+				setRevision(k, fromN(n.toString()))
 				break
 			default:
 				map[k] = fromN(n.toString())
@@ -340,6 +340,20 @@ class DynamoMapper implements DynamoDbMapper {
 	@PackageScope
 	DynamoFilter versionGuard() {
 		return new DynamoFilter(versionCondition(), versionNames(), versionValues())
+	}
+
+	/** DynamoDB creates a key-only item for REMOVE unless we require an existing target. */
+	@PackageScope
+	DynamoFilter updateGuard(Map<String, AttributeValue> key, DynamoFilter condition = null) {
+		if (!map && !removeAttributes && !hasVersion())
+			throw new IllegalArgumentException('An update needs a field to set or remove')
+		if (!map && removeAttributes) {
+			def exists = DynamoFilter.itemExists(key.keySet().first())
+			condition = condition == null ? exists : condition.and(exists)
+		}
+		if (!hasVersion())
+			return condition
+		return condition == null ? versionGuard() : condition.and(versionGuard())
 	}
 
 	/** Unlike a write, a revision check must still find the item originally read. */
@@ -467,11 +481,17 @@ class DynamoMapper implements DynamoDbMapper {
 		String fieldName
 	) {
 		if (fieldName && map.containsKey(fieldName)) {
-			AttributeValue value = map.remove(fieldName)
-			vf = new Tuple2(fieldName, value)
+			setRevision(fieldName, map[fieldName])
+			map.remove(fieldName)
 		}
 		return this
 	} // }}}
+
+	private void setRevision(String name, AttributeValue value) {
+		if (vf != null && vf.V1 != name)
+			throw new IllegalArgumentException("Cannot replace revision field ${vf.V1} with $name")
+		vf = new Tuple2<>(name, value)
+	}
 
 	// }}}
 

@@ -1,5 +1,6 @@
 package it.grational.storage.dynamodb
 
+import it.grational.storage.DbMapper
 import software.amazon.awssdk.core.SdkBytes
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 import software.amazon.awssdk.services.dynamodb.model.*
@@ -9,6 +10,21 @@ import static it.grational.storage.dynamodb.DynamoFilter.*
 import static software.amazon.awssdk.services.dynamodb.model.AttributeValue.*
 
 class WriteSafetyICSpec extends Specification {
+	static class Document extends Dynable {
+		String id
+		String title
+
+		Document(Map data) {
+			super(data)
+			id = data.id
+			title = data.title
+		}
+
+		protected DbMapper<AttributeValue, Object> inpress(DynamoMapper mapper) {
+			mapper.with('id', id).with('title', title)
+		}
+	}
+
 	def client = DynamoDbClient.builder().endpointOverride(LocalEndpoint.uri).build()
 	def db = new DynamoDb(client)
 	def table = "safe_${UUID.randomUUID()}" as String
@@ -16,6 +32,116 @@ class WriteSafetyICSpec extends Specification {
 
 	def cleanup() {
 		client.close()
+	}
+
+	def 'dotted table keys remain literal in point actions, range queries and guarded deletes'() {
+		given:
+			db.createTable(table, 'customer.id', 'event.id')
+			db.putItems(table, ['a', 'b'].collect { new DynamoMap(['customer.id': 'u', 'event.id': it, title: 'old']) })
+			def exact = KeyFilter.of('customer.id', 'u', 'event.id', 'a')
+			def range = KeyFilter.of('customer.id', 'u', greater('event.id', 'a'))
+
+		expect:
+			db.getItem(table, exact).consistent().get().title == 'old'
+			db.query(table, KeyFilter.of('customer.id', 'u')).list().size() == 2
+			db.query(table, range).list()*.get('event.id') == ['b']
+			db.query(table, KeyFilter.of('customer\\.id', 'u', 'event\\.id', 'a')).list().size() == 1
+
+		when:
+			db.transaction().check(table, exact, new DynamoMapper().withVersion('v', 0, true))
+				.update(table, KeyFilter.partition('customer.id', 'u').sort('event.id', 'b').build(),
+					new DynamoMapper().with('title', 'new'), match('title', 'old')).commit()
+
+		then:
+			db.deleteItems(table, range, match('title', 'new')) == 1
+			db.getItem(table, exact).consistent().get().title == 'old'
+	}
+
+	def 'a #source projection without the revision cannot recreate a deleted document'() {
+		given:
+			db.createTable(table, 'id')
+			db.putItem(table, new DynamoMap(id: 'a', title: 'old', v: 7))
+			Document document = read(db, table, key)
+			assert document.title == 'old'
+			db.deleteItem(table, key)
+			document.title = 'stale'
+
+		when:
+			db.updateItem(table, document)
+
+		then:
+			thrown(IllegalArgumentException)
+			db.getItem(table, key).consistent().get() == null
+
+		when: 'a different, unversioned document now occupies the key'
+			db.putItem(table, new DynamoMap(id: 'a', title: 'new'))
+			db.transaction().put(table, document).commit()
+
+		then:
+			thrown(IllegalArgumentException)
+			db.getItem(table, key).consistent().get().title == 'new'
+
+		where:
+			source        | read
+			'get'         | { d, t, k -> d.getItem(t, k, Document).fields('id', 'title').get() }
+			'query'       | { d, t, k -> d.query(t, k, Document).fields('id', 'title').list().first() }
+			'scan'        | { d, t, k -> d.scan(t, Document).fields('id', 'title').list().first() }
+			'paged scan'  | { d, t, k -> d.scan(t, Document).fields('id', 'title').paged(1).items.first() }
+	}
+
+	def 'complete legacy reads and projected reads with a revision can still advance it'() {
+		given:
+			db.createTable(table, 'id')
+			db.putItem(table, new DynamoMap(id: 'a', title: 'old'))
+
+		when:
+			db.updateItem(table, db.getItem(table, key, Document).consistent().get())
+			def document = db.getItem(table, key, Document).fields('id', 'title', 'v').consistent().get()
+			document.title = 'new'
+			db.updateItem(table, document)
+
+		then:
+			db.getItem(table, key).consistent().get().v == 2
+	}
+
+	def 'a removal via #operation cannot create a row that passes a revision zero check'() {
+		given:
+			db.createTable(table, 'id')
+			db.putItem(table, new DynamoMap(id: 'a', v: 0, tag: 'old'))
+			db.deleteItem(table, key)
+
+		when:
+			remove(db, table, key)
+
+		then:
+			thrown(failure)
+			db.getItem(table, key).consistent().get() == null
+
+		when:
+			db.transaction().check(table, key, new DynamoMapper().withVersion('v', 0, true))
+				.put(table, new DynamoMap(id: 'order')).commit()
+
+		then:
+			thrown(TransactionCanceledException)
+			db.getItem(table, KeyFilter.of('id', 'order')).consistent().get() == null
+
+		where:
+			operation          | failure                         | remove
+			'removeAttributes' | ConditionalCheckFailedException | { d, t, k -> d.removeAttributes(t, k, 'tag') }
+			'updateItem'       | ConditionalCheckFailedException | { d, t, k -> d.updateItem(t, new DynamoMapper().with('id', 'a').remove('tag')) }
+			'transaction'      | TransactionCanceledException    | { d, t, k -> d.transaction().update(t, k, new DynamoMapper().remove('tag'), undefined('tag')).commit() }
+			'version zero'     | ConditionalCheckFailedException | { d, t, k -> d.updateItem(t, new DynamoMapper().with('id', 'a').withVersion('v', 0, true).remove('tag')) }
+	}
+
+	def 'an update that sets a value and removes a field may still create a document'() {
+		given:
+			db.createTable(table, 'id')
+
+		when:
+			db.updateItem(table, new DynamoMapper().with('id', 'a').with('name', 'Ada').remove('tag'))
+
+		then:
+			db.getItem(table, key).consistent().get().name == 'Ada'
 	}
 
 	def 'a filter cannot redirect a query or a deletion to another partition'() {

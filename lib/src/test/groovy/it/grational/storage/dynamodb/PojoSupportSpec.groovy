@@ -3,8 +3,36 @@ package it.grational.storage.dynamodb
 import spock.lang.Specification
 import it.grational.storage.DbMapper
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue
+import software.amazon.awssdk.services.dynamodb.DynamoDbClient
 
 class PojoSupportSpec extends Specification {
+	def 'a JavaBean can unbox a typed map value and read a finite float'() {
+		given:
+			def db = new DynamoDb(Mock(DynamoDbClient))
+			def bean = db.instantiate(JavaCompatibilityFixture.Metrics, [counts: [x: 5.0G], rate: 1.5G])
+
+		expect:
+			bean.count('x') == 5
+			bean.rate == 1.5f
+	}
+
+	def 'reject a #field value outside the Java type before returning a bean'() {
+		when:
+			new DynamoDb(Mock(DynamoDbClient)).instantiate(JavaCompatibilityFixture.Metrics, data)
+
+		then:
+			def error = thrown(IllegalArgumentException)
+			error.message.contains(field)
+
+		where:
+			field      | data
+			'counts.x' | [counts: [x: 1.5G]]
+			'counts.x' | [counts: [x: 2147483648G]]
+			'rate'     | [rate: 1E50G]
+			'rate'     | [rate: -1E50G]
+			'rate'     | [rate: 1E-100G]
+	}
+
 
 	// A class that mimics a standard Java Bean (No-arg constructor + setters)
 	// We explicitly add a constructor to prevent Groovy from adding the default Map-constructor

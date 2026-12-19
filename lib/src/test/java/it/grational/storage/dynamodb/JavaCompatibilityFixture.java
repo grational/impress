@@ -8,6 +8,22 @@ import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 public final class JavaCompatibilityFixture {
 	private JavaCompatibilityFixture() {}
 
+	public static final class Metrics implements DynamoStorable {
+		private Map<String, Integer> counts;
+		private float rate;
+
+		public void setCounts(Map<String, Integer> counts) { this.counts = counts; }
+		public void setRate(float rate) { this.rate = rate; }
+		public float getRate() { return rate; }
+		public int count(String key) { return counts.get(key); }
+
+		@Override
+		public DynamoDbMapper impress(DynamoDbMapper mapper, boolean versioned) {
+			return mapper.with("rate", rate)
+				.withItem("counts", new DynamoMap(new java.util.LinkedHashMap<>(counts)), versioned);
+		}
+	}
+
 	public static final class JavaBean implements DynamoStorable {
 		private String id;
 		private String name;
